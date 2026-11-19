@@ -34,7 +34,7 @@ services:
   # getting this wrong are low (config regenerates), but fixed anyway for
   # consistency with the rest of this stack's now-established convention.
   atuin-permissions:
-    image: alpine:3.24.3
+    image: alpine:3.24.4
     container_name: atuin-permissions
     deploy:
       resources:

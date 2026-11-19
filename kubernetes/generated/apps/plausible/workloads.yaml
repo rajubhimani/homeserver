@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         envFrom:
         - secretRef:
             name: plausible-env
@@ -41,7 +41,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plausible-events-db
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         command:
         - sh
         - -c
@@ -151,7 +151,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         envFrom:
         - secretRef:
             name: plausible-env

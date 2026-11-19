@@ -6,7 +6,7 @@ services:
     # are separate. Services reach it only through env config
     # (CACHE_HOST=valkey). Valkey, not Redis: docs/10-new-services.md
     # "Managed-cloud parity".
-    image: valkey/valkey:9.1.3-alpine
+    image: valkey/valkey:9.1.4-alpine
     container_name: valkey
     restart: unless-stopped
     deploy:

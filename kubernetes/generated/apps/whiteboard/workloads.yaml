@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: whiteboard
-        image: ghcr.io/nextcloud-releases/whiteboard:v2.0.0
+        image: ghcr.io/nextcloud-releases/whiteboard:v2.1.2
         envFrom:
         - configMapRef:
             name: homeserver-root

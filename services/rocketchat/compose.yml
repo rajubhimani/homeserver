@@ -104,7 +104,7 @@ services:
   # uploads/ at startup -- but a real file/avatar upload would fail silently
   # against a root-owned dir left behind by a wipe/--fresh restart.
   rocketchat-permissions:
-    image: alpine:3.24.3
+    image: alpine:3.24.4
     container_name: rocketchat-permissions
     deploy:
       resources:

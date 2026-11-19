@@ -57,7 +57,7 @@ services:
       - homeserver
 
   immich-redis:
-    image: valkey/valkey:9.1.3-alpine
+    image: valkey/valkey:9.1.4-alpine
     container_name: immich-redis
     deploy:
       resources:

@@ -6,7 +6,7 @@
 
 **Purpose:** File storage + sharing, replaces Google Drive.
 **Port:** `8081` (host) → `80` (container) | **Data:** entirely named volumes — `nextcloud-html`/`nextcloud-config`/`nextcloud-data`/`nextcloud-custom-apps`/`nextcloud-postgres-alpine` (see below for why; nothing under `service_data/data/nextcloud/` needs browsing directly). **Apps in use:** Files and the default apps, plus ONLYOFFICE, Whiteboard and Files Antivirus. Nothing else is installed (no Talk, Calendar, Contacts, Mail or Deck). | **Requires:** Postgres + Redis | **Memory:** capped in compose.yml (added 2026-11-08): `nextcloud-redis` 512M, `nextcloud` 2G, `nextcloud-cron` 1G; DB capped 512M in compose.yml; measured idle ~181MB total (app 122 + db 21 + redis 6 + cron 31) — comfortably within Nextcloud's own official guidance (128MB min / 512MB recommended per PHP-FPM process, though their docs note actual needs scale with users/apps/file volume) 
-**Pinned versions (as of this pass):** `nextcloud:35.0.2` (app + cron), `postgres:18.6-alpine` (db), `valkey/valkey:9.1.3-alpine` (cache/locking; Valkey, the Redis-protocol drop-in that AWS and GCP run, since 2026-10-03, [managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). Fresh install of 35.0.2 on 2026-10-17 (see "Fresh start on 35.0.2" below). Apps: `files_antivirus` 6.5.0, `onlyoffice` 10.2.1, `whiteboard` 2.0.0 (checked against the App Store's NC35 listing).
+**Pinned versions (as of this pass):** `nextcloud:35.0.3` (app + cron), `postgres:18.6-alpine` (db), `valkey/valkey:9.1.4-alpine` (cache/locking; Valkey, the Redis-protocol drop-in that AWS and GCP run, since 2026-10-03, [managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). Fresh install of 35.0.2 on 2026-10-17 (see "Fresh start on 35.0.2" below). Apps: `files_antivirus` 6.5.0, `onlyoffice` 10.2.1, `whiteboard` 2.1.2 (2.0.0 until the 2026-11-19 bump to 35.0.3; checked against the App Store's NC35 listing).
 
 ## Setup
 
@@ -188,7 +188,7 @@ After the restart, `occ status` should show `needsDbUpgrade: false`, but the upg
 docker exec -u www-data nextcloud php occ maintenance:mode --off
 ```
 
-**To stop this from recurring:** `compose.yml` is pinned to an exact tag (was the floating `nextcloud:34`; now `nextcloud:35.0.2`) — bump it deliberately rather than letting `dev update` silently jump point releases.
+**To stop this from recurring:** `compose.yml` is pinned to an exact tag (was the floating `nextcloud:34`; now `nextcloud:35.0.3`) — bump it deliberately rather than letting `dev update` silently jump point releases.
 
 ## Upgrading safely (pre-flight checklist)
 

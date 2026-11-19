@@ -6,7 +6,7 @@ services:
   # "permission denied". Documented fix: chown before start. Found by the
   # 2026-10-02 fresh-install run; the folders had only ever been fixed by hand.
   observability-permissions:
-    image: alpine:3.24.3
+    image: alpine:3.24.4
     container_name: observability-permissions
     deploy:
       resources:

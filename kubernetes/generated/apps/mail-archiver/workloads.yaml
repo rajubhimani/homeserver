@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         envFrom:
         - secretRef:
             name: mail-archiver-env

@@ -11,7 +11,7 @@
 
 Every existing app keeps its **own** Valkey (e.g. `outline-redis`) and is unchanged. This instance is the shared one: new or converted services, and your own projects, get a login on it instead of running another container. Nothing is migrated yet; a service opts in with `shared_cache` (below).
 
-Valkey, not Redis: AWS ElastiCache and GCP Memorystore run Valkey, so it is the engine a move to a managed cache lands on (`docs/10-new-services.md`, "Managed-cloud parity"). Image `valkey/valkey:9.1.3-alpine`, the same pin as the other caches. Keep to the Redis 7.2 command set and database 0.
+Valkey, not Redis: AWS ElastiCache and GCP Memorystore run Valkey, so it is the engine a move to a managed cache lands on (`docs/10-new-services.md`, "Managed-cloud parity"). Image `valkey/valkey:9.1.4-alpine`, the same pin as the other caches. Keep to the Redis 7.2 command set and database 0.
 
 ## Isolation: ACL login + key prefix (not like shared Postgres)
 

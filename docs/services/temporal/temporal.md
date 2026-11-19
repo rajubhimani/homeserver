@@ -7,6 +7,8 @@
 **Purpose:** Durable execution engine for reliable distributed workflows — automatic retries, state persistence, and long-running processes that survive crashes.
 **Port:** `8138` (host) → `8080` (container, `temporal-ui`) | **Data:** DB in a named volume; no `DATA_ROOT`-scoped app data | **Requires:** Postgres
 
+**Pinned versions:** `temporalio/server` and `temporalio/admin-tools` `1.32.2`, `temporalio/ui` `2.58.1` (`TEMPORAL_VERSION`/`TEMPORAL_ADMINTOOLS_VERSION`/`TEMPORAL_UI_VERSION` in `.env`; checked 2026-11-19). 1.32.2 is a patch with security fixes; its one potential break is that `ValidateWorkerDeploymentVersionComputeConfig` now needs namespace write access ([release notes](https://github.com/temporalio/temporal/releases/tag/v1.32.2)). Patches inside a minor need no stepping; only minor moves do (see below).
+
 **Database:** on the shared Postgres server ([shared-postgres](../shared-postgres.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-postgres` before this service and creates its database plus `temporal_visibility` and login from `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` in `services/temporal/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
 

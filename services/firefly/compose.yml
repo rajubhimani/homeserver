@@ -27,7 +27,7 @@ services:
       - homeserver
 
   firefly-permissions:
-    image: alpine:3.24.3
+    image: alpine:3.24.4
     container_name: firefly-permissions
     deploy:
       resources:
@@ -112,7 +112,7 @@ services:
       - homeserver
 
   firefly-cron:
-    image: alpine:3.24.3
+    image: alpine:3.24.4
     container_name: firefly-cron
     deploy:
       resources:

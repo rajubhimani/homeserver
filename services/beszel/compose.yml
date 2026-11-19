@@ -1,6 +1,6 @@
 services:
   beszel:
-    image: henrygd/beszel:0.21.1
+    image: henrygd/beszel:0.21.2
     container_name: beszel
     deploy:
       resources:
@@ -37,7 +37,7 @@ services:
   beszel-agent:
     # :alpine variant (not the bare scratch image) because it ships smartctl,
     # needed for the S.M.A.R.T. panel — see docs/services/beszel.md
-    image: henrygd/beszel-agent:0.21.1-alpine
+    image: henrygd/beszel-agent:0.21.2-alpine
     container_name: beszel-agent
     deploy:
       resources:

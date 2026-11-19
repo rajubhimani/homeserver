@@ -3,7 +3,7 @@
 # see docs/services/shared-postgres.md.
 services:
   plane-redis:
-    image: valkey/valkey:9.1.3-alpine
+    image: valkey/valkey:9.1.4-alpine
     container_name: plane-redis
     deploy:
       resources:

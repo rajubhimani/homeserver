@@ -4,7 +4,7 @@
 # /lib/modules read-only. Own design; see docs/services/wg-easy.md.
 containers:
   wg-easy:
-    # The image's own HEALTHCHECK (ghcr.io/wg-easy/wg-easy:15.4.0), verbatim;
+    # The image's own HEALTHCHECK (ghcr.io/wg-easy/wg-easy:15.5.0), verbatim;
     # Kubernetes ignores image healthchecks. tests/test_k8s_sync.py compares it.
     image_healthcheck:
       test: [CMD-SHELL, /usr/bin/timeout 5s /bin/sh -c "/usr/bin/wg show | /bin/grep -q interface || exit 1"]

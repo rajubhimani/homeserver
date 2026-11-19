@@ -126,7 +126,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: observability-permissions
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         args:
         - sh
         - -c
@@ -149,7 +149,7 @@ spec:
           mountPath: /grafana
           subPath: grafana
       - name: wait-prometheus
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         command:
         - sh
         - -c
@@ -276,7 +276,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: observability-permissions
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         args:
         - sh
         - -c
@@ -491,7 +491,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: observability-permissions
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         args:
         - sh
         - -c

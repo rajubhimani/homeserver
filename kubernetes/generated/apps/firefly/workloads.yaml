@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly-db
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         command:
         - sh
         - -c
@@ -38,7 +38,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: firefly-permissions
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         args:
         - chown
         - -R
@@ -180,7 +180,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         command:
         - sh
         - -c
@@ -189,7 +189,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: firefly-cron
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         args:
         - sh
         - -c
@@ -240,7 +240,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly
-        image: alpine:3.24.3
+        image: alpine:3.24.4
         command:
         - sh
         - -c

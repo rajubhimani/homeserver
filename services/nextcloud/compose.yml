@@ -29,7 +29,7 @@ services:
   nextcloud-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.3-alpine
+    image: valkey/valkey:9.1.4-alpine
     container_name: nextcloud-redis
     deploy:
       resources:
@@ -48,7 +48,7 @@ services:
       - homeserver
 
   nextcloud:
-    image: nextcloud:35.0.2
+    image: nextcloud:35.0.3
     container_name: nextcloud
     deploy:
       resources:
@@ -93,7 +93,7 @@ services:
       - homeserver
 
   nextcloud-cron:
-    image: nextcloud:35.0.2
+    image: nextcloud:35.0.3
     container_name: nextcloud-cron
     deploy:
       resources:
