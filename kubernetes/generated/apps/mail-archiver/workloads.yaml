@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: mail-archiver
-        image: s1t5/mailarchiver:2609.1
+        image: s1t5/mailarchiver:2611.3
         envFrom:
         - configMapRef:
             name: homeserver-root

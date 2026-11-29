@@ -59,7 +59,7 @@ spec:
           subPath: data
       containers:
       - name: documenso
-        image: documenso/documenso:v2.19.0
+        image: documenso/documenso:v2.22.0
         envFrom:
         - configMapRef:
             name: homeserver-root

@@ -88,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/louislam/uptime-kuma/2.5.5/docker/d
 curl -fsSL https://raw.githubusercontent.com/wg-easy/wg-easy/master/docker-compose.yml
 curl -fsSL https://raw.githubusercontent.com/firefly-iii/docker/main/docker-compose.yml
 curl -fsSL https://raw.githubusercontent.com/henrygd/beszel-docs/main/en/guide/healthchecks.md
-curl -fsSL https://raw.githubusercontent.com/plausible/analytics/v3.2.1/lib/plausible_web/router.ex | grep health
+curl -fsSL https://raw.githubusercontent.com/plausible/analytics/v3.2.2/lib/plausible_web/router.ex | grep health
 ```
 
 ### What changed

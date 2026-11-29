@@ -40,7 +40,7 @@ services:
     command: sh -c "mkdir -p /penpot-assets && chown -R 1001:1001 /penpot-assets"
 
   penpot-backend:
-    image: penpotapp/backend:2.18.5
+    image: penpotapp/backend:2.19.5
     container_name: penpot-backend
     deploy:
       resources:
@@ -80,7 +80,7 @@ services:
       - homeserver
 
   penpot-exporter:
-    image: penpotapp/exporter:2.18.5
+    image: penpotapp/exporter:2.19.5
     container_name: penpot-exporter
     deploy:
       resources:
@@ -99,7 +99,7 @@ services:
       - homeserver
 
   penpot-frontend:
-    image: penpotapp/frontend:2.18.5
+    image: penpotapp/frontend:2.19.5
     container_name: penpot-frontend
     deploy:
       resources:

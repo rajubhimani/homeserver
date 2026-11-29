@@ -360,7 +360,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: temporal-worker
-        image: homeserver/temporal-worker:1.34.0-envconfig
+        image: homeserver/temporal-worker:1.37.0-envconfig
         envFrom:
         - configMapRef:
             name: homeserver-root

@@ -3,7 +3,7 @@
 # see docs/services/shared-postgres.md.
 services:
   mealie:
-    image: ghcr.io/mealie-recipes/mealie:v3.28.0
+    image: ghcr.io/mealie-recipes/mealie:v3.31.0
     container_name: mealie
     deploy:
       resources:

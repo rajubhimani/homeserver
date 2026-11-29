@@ -50,7 +50,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plausible
-        image: ghcr.io/plausible/community-edition:v3.2.1
+        image: ghcr.io/plausible/community-edition:v3.2.2
         args:
         - sh
         - -c
@@ -163,7 +163,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plausible-events-db
-        image: clickhouse/clickhouse-server:26.8.36.3-alpine
+        image: clickhouse/clickhouse-server:26.8.50.9-alpine
         envFrom:
         - configMapRef:
             name: homeserver-root

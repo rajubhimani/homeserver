@@ -91,7 +91,7 @@ services:
       - homeserver
 
   appflowy-gotrue:
-    image: appflowyinc/gotrue:0.18.11
+    image: appflowyinc/gotrue:0.22.2
     container_name: appflowy-gotrue
     deploy:
       resources:
@@ -132,7 +132,7 @@ services:
       - homeserver
 
   appflowy-cloud:
-    image: appflowyinc/appflowy_cloud:0.19.0
+    image: appflowyinc/appflowy_cloud:0.22.2
     container_name: appflowy-cloud
     deploy:
       resources:
@@ -176,7 +176,7 @@ services:
       - homeserver
 
   appflowy-web:
-    image: appflowyinc/appflowy_web:0.19.4
+    image: appflowyinc/appflowy_web:0.21.0
     container_name: appflowy-web
     deploy:
       resources:
@@ -196,7 +196,7 @@ services:
       - homeserver
 
   appflowy-admin:
-    image: appflowyinc/admin_frontend:0.18.2
+    image: appflowyinc/admin_frontend:0.21.0
     container_name: appflowy-admin
     deploy:
       resources:

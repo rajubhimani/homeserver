@@ -27,8 +27,8 @@ This stack runs several services that solve the *same* job — three team-chat a
 | Our Service | Status | Tier | Containers | Memory | Version |
 | --- | --- | --- | --- | --- | --- |
 | **Trilium Notes** | ● up | extra | **1** | **~119MB** (live, this session) | v0.104.1 — current |
-| **SilverBullet** | ● up | extra | **1** | **~2.4MB** (live, this session) | 2.11.1 — unconfirmed, check github.com/silverbulletmd/silverbullet/releases directly |
-| **Outline** | ○ down | extra | 3 (db, redis, app) | not measured | 1.10.1 — current |
+| **SilverBullet** | ● up | extra | **1** | **~2.4MB** (live, this session) | 3.0.1 (2026-11-29) — current, check github.com/silverbulletmd/silverbullet/releases directly |
+| **Outline** | ○ down | extra | 3 (db, redis, app) | not measured | 1.13.0 — current (2026-11-29) |
 | **BookStack** | ○ down | extra | 2 (db, app) | not measured | v26.05.3 — current, and already has an OIDC/SAML2/LDAP security fix |
 | **AppFlowy** | ● up | daily | 8 | **~509MB** total (appflowy-cloud alone ~218MB) | appflowy_cloud 0.16.5 — unconfirmed (search only surfaced the separate desktop-client versioning) |
 
@@ -39,7 +39,7 @@ This stack runs several services that solve the *same* job — three team-chat a
 | Our Service | Status | Tier | Containers | Memory | Version |
 | --- | --- | --- | --- | --- | --- |
 | **OpenProject** | ○ down | extra | 1 (bundled Postgres inside) | **~1.94GB** idle (65% of its 3G cap — already below OpenProject's own stated 4GB minimum) | 17.7.2 — current |
-| **Plane** | ● up | extra | 11 | **~709MB** total (`plane-worker` alone ~205MB) | v1.4.3 — current (verified via Docker Hub directly, not just search) |
+| **Plane** | ● up | extra | 11 | **~709MB** total (`plane-worker` alone ~205MB) | v1.5.1 (2026-11-29) — current (verified via Docker Hub directly, not just search) |
 | **Vikunja** | ● up | extra | 2 (db, app) | **~48MB** (live, this session — app ~30MB + db ~18MB) | 2.5.0 — current |
 
 **Notes:** OpenProject is the most Jira/Asana-like (biggest feature surface: Gantt, time tracking, budgets, wiki) but also the heaviest per-container and already running close to its memory cap with zero users — real OOM risk under actual load, and it's still the one of these three not brought up this session. Plane is lighter overall despite 11 containers (microservice split, most are small) and closer to Linear's UX. Vikunja, now measured, confirms it as the lightest of the three by a wide margin (~48MB total, 2 containers) — worth weighing ahead of OpenProject/Plane on footprint alone if project tracking is the deciding factor.
@@ -116,7 +116,7 @@ See [`docs/12-orchestration.md`](12-orchestration.md) for what each of these is 
 
 | Our Service | Status | Tier | Containers | Memory | Version |
 | --- | --- | --- | --- | --- | --- |
-| **Mail-Archiver** | ○ down | extra | 2 (db + app) | **~134MB** idle, empty archive (app 84 + db 50) | 2609.1 — current |
+| **Mail-Archiver** | ○ down | extra | 2 (db + app) | **~134MB** idle, empty archive (app 84 + db 50) | 2611.3 — current (2026-11-29) |
 | **Bichon** | ○ down | extra | **1** | **~22MB** idle, empty archive | 2.0.3 — current |
 
 **Notes:** both keep a searchable copy of real mailboxes on this server; neither is an email client. They split along one line: **Mail-Archiver** is the one that gets you *off* a provider. It has a Microsoft Graph connector for M365 (no IMAP/OAuth fiddling) and a built-in "copy this whole mailbox into another account" migration. **Bichon** is the nicer place to *search and browse* (faster full-text search, tags, threads, attachment browser) at a sixth of the memory, but it's IMAP-only and its restore only goes back to the original account. Running both against the same mailbox is fine as long as neither has a server-side retention (delete) policy turned on and gives two independent copies in two different formats.

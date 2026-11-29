@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: zulip
-        image: ghcr.io/zulip/zulip-server:12.3-0
+        image: ghcr.io/zulip/zulip-server:13.3-0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -143,7 +143,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: zulip-db
-        image: homeserver/zulip-postgresql:18-pgroonga4.0.9
+        image: homeserver/zulip-postgresql:18-pgroonga4.1.0
         envFrom:
         - configMapRef:
             name: homeserver-root

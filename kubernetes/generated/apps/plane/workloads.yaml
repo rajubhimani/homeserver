@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-admin
-        image: makeplane/plane-admin:v1.4.3
+        image: makeplane/plane-admin:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -60,7 +60,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+            - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 3
@@ -69,7 +69,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+            - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 6
@@ -78,7 +78,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+            - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 4
@@ -148,7 +148,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-api
-        image: makeplane/plane-backend:v1.4.3
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-api.sh
         envFrom:
@@ -280,7 +280,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-beat
-        image: makeplane/plane-backend:v1.4.3
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-beat.sh
         envFrom:
@@ -346,7 +346,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-migrator
-        image: makeplane/plane-backend:v1.4.3
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-migrator.sh
         envFrom:
@@ -609,7 +609,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-proxy
-        image: makeplane/plane-proxy:v1.4.3
+        image: makeplane/plane-proxy:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -789,7 +789,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-space
-        image: makeplane/plane-space:v1.4.3
+        image: makeplane/plane-space:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -879,7 +879,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-web
-        image: makeplane/plane-frontend:v1.4.3
+        image: makeplane/plane-frontend:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -985,7 +985,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-worker
-        image: makeplane/plane-backend:v1.4.3
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-worker.sh
         envFrom:

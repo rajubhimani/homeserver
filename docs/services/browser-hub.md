@@ -117,9 +117,10 @@ Two independent mechanisms are needed (confirmed live, both required — neither
 
 IPv6 is deliberately not covered — confirmed live, the browser containers have no IPv6 connectivity at all (the `homeserver` Docker network is IPv4-only), so there's nothing for an IPv6 rule to restrict.
 
-**Install** — one-time, per host. Installed on the current host 2026-09-26 (10 rules, one per browser). An earlier note said it was applied 2026-08-21, but on 2026-09-26 neither `/usr/local/bin/browser-lan-block.sh` nor the unit existed here, so the browsers had no LAN isolation until then. It doesn't travel with a repo clone or a machine migration, so verify it after setting up any new host: `systemctl is-active browser-lan-block.service` and `sudo iptables -S DOCKER-USER | grep -c 172.18.255` (expect one DROP rule per browser).
+**Install** — one-time, per host. Installed on the current host 2026-09-26 (10 rules, one per browser). An earlier note said it was applied 2026-08-21, but on 2026-09-26 neither `/usr/local/bin/browser-lan-block.sh` nor the unit existed here, so the browsers had no LAN isolation until then. The LAN subnet and the host's LAN IP are detected from the default-route interface on every run (they were hardcoded as `192.168.1.0/24` / `192.168.1.7`; after the 2026-10-04 reinstall the host is `.8`, so the host-IP rule guarded the wrong address); override with `LAN_SUBNET=` / `HOST_LAN_IP=`. It doesn't travel with a repo clone or a machine migration, so verify it after setting up any new host (`make host-check`): `systemctl is-active browser-lan-block.service` and `sudo iptables -S DOCKER-USER | grep -c 172.18.255` (expect one DROP rule per browser).
 
 ```bash
+make host-browser-lan-block     # host-boot-safety.sh item 14 does the steps below; by hand:
 sudo cp services/nginx-plain/browser-lan-block.sh /usr/local/bin/browser-lan-block.sh
 sudo chmod +x /usr/local/bin/browser-lan-block.sh
 sudo cp services/nginx-plain/browser-lan-block.service /etc/systemd/system/

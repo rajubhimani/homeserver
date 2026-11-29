@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: mealie
-        image: ghcr.io/mealie-recipes/mealie:v3.28.0
+        image: ghcr.io/mealie-recipes/mealie:v3.31.0
         envFrom:
         - configMapRef:
             name: homeserver-root

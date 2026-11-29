@@ -84,7 +84,8 @@ def test_reset_then_restore_brings_the_database_back(fake, cli):
     reset_snap = hs.list_reset_backups(app)[-1].name
     fake.events.clear()
     cli("prod", "restore", app, "--snapshot", reset_snap)
-    assert [e for e in fake.events if e[0] == "pg_restore"], "restore must load the database reset removed"
+    restored = [e[2][e[2].index("-d") + 1] for e in fake.events if e[0] == "pg_restore" and "-d" in e[2]]
+    assert db in restored, "restore must load the database reset removed"
 
 
 def test_reset_tier_touches_only_that_tier(fake, cli):

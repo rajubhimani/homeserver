@@ -44,7 +44,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: invoiceshelf
-        image: invoiceshelf/invoiceshelf:2.4.7
+        image: invoiceshelf/invoiceshelf:2.4.8
         envFrom:
         - configMapRef:
             name: homeserver-root

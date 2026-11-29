@@ -47,11 +47,17 @@ set -euo pipefail
 
 MODE="${1:-apply}"
 
-# Edit these for your own network if they differ from what this host uses
-# (check LAN subnet with: ip addr show | grep 'inet ' | grep -v 172.1; check
-# host's own LAN-facing IP the same way — it's the /32 inside that subnet).
-LAN_SUBNET="192.168.1.0/24"
-HOST_LAN_IP="192.168.1.7"
+# The LAN subnet and this host's own LAN IP are read from the default-route
+# interface each run (they used to be hardcoded as 192.168.1.0/24 and
+# 192.168.1.7; after the 2026-10-04 reinstall the host came up as .8, so the
+# host-IP rule protected an address nobody had). Override with
+# LAN_SUBNET=... HOST_LAN_IP=... if the default route isn't the LAN.
+# Note: rules added for an old IP stay until removed; `undo` only removes
+# rules for the current values.
+LAN_IF=$(ip route show default | awk '/^default/ {print $5; exit}')
+: "${HOST_LAN_IP:=$(ip -4 -o addr show dev "$LAN_IF" scope global 2>/dev/null | awk '{split($4, a, "/"); print a[1]; exit}')}"
+: "${LAN_SUBNET:=$(ip -4 route show dev "$LAN_IF" scope link proto kernel 2>/dev/null | awk '{print $1; exit}')}"
+[ -n "$HOST_LAN_IP" ] && [ -n "$LAN_SUBNET" ] || { echo "Could not detect the LAN subnet/IP from the default route; set LAN_SUBNET and HOST_LAN_IP" >&2; exit 1; }
 FIREWALLD_ZONE="docker"
 
 # The browsers' fixed IPs are <a>.<b>.255.<n> inside the 'homeserver' network (compose: ipv4_address

@@ -2,7 +2,7 @@
 
 A self-hosted personal cloud on your own hardware, run with Docker Compose. It replaces Google Drive and Photos, Netflix, password managers, Slack and dozens more, with individual logins for the family. Over 60 services live in one repo, each in its own folder under `services/`, and one script manages all of them.
 
-> The full guide, with the whole service list, is **[setup.md](setup.md)**. Every service has its own page under [`docs/services/`](docs/services/).
+> Installing from scratch: **[INSTALL.md](INSTALL.md)** (every step is a `make` command; `make help` lists them all). The full guide, with the whole service list, is **[setup.md](setup.md)**. Every service has its own page under [`docs/services/`](docs/services/).
 
 ## Quick start
 
@@ -21,7 +21,7 @@ uv run homeserver.py dev logs open-webui
 uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 ```
 
-`homeserver.py` is the only entrypoint (Python standard library only). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
+`homeserver.py` is the only entrypoint (Python standard library only). The `Makefile` wraps it in short single-purpose commands (`make up-core`, `make up s=nextcloud`, `make host-firewall`, `make models-pull`). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
 
 ## How it is organised
 

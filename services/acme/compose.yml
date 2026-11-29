@@ -2,7 +2,7 @@ services:
   # Issues and renews the wildcard certificate (*.DOMAIN + DOMAIN) with lego and DNS-01.
   # See acme.sh. Idles, requesting nothing, until ACME_EMAIL and CLOUDFLARE_DNS_API_TOKEN are set.
   acme:
-    image: goacme/lego:v5.5.2
+    image: goacme/lego:v5.8.1
     container_name: acme
     deploy:
       resources:

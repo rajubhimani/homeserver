@@ -435,6 +435,12 @@ Raise it (`max_user_instances` is a separate, much lower-ceiling limit
 than `max_user_watches` — raising the latter doesn't help here):
 
 ```bash
+make host-inotify      # host-boot-safety.sh item 12: writes /etc/sysctl.d/90-homeserver-inotify.conf
+```
+
+By hand, the same thing:
+
+```bash
 sudo tee /etc/sysctl.d/99-inotify.conf <<'SYSCTL'
 # Many containers (Docker + a kind Kubernetes node) each need inotify instances
 # and watches; the defaults (128 / ~270k) run out ("Too many open files").
@@ -545,20 +551,29 @@ On a reboot, `dockerd` restarts every `restart: unless-stopped` container itself
 **Host fix — run once, as root:**
 
 ```bash
-sudo bash docker/host-boot-safety.sh      # idempotent; --remove undoes it
+make host-check                           # which items are applied (no sudo)
+make host-setup                           # all items, yes/no for each (YES=1: no questions)
+make host-revert-<item> / make host-revert # put items back exactly as they were (see INSTALL.md "Going back")
+make host-<item>                          # one item, e.g. make host-firewall (= --only firewall)
+sudo bash docker/host-boot-safety.sh      # idempotent; --revert <item|all> undoes it from the saved original
 # (run via 'bash' -- the file has no execute bit, so 'sudo docker/host-boot-safety.sh' fails)
 ```
+
+The data-drive paths come from `HOST_DATA_MOUNTS` / `HOST_MEDIA_MOUNTS` in the root `.env` (paths that aren't `/etc/fstab` mount points are skipped, so a single-disk machine doesn't get a Docker that refuses to start). Item names: `bash docker/host-boot-safety.sh --list`; [INSTALL.md](../INSTALL.md#4-host-setup-every-fix-this-stack-has-needed) has the table of what each one fixes.
 
 It installs:
 
 - `/etc/systemd/system/docker.service.d/wait-for-data-mounts.conf` — `RequiresMountsFor=/mnt/mydata /mnt/media` (Docker won't start at all without the repo/`service_data` drive or the media drive — better than writing to the wrong disk; the media drive is required too because Jellyfin/Nextcloud/Immich bind paths on it and dockerd's autostart bypasses `homeserver.py`'s check). Trade-off: a dead or unmounted media disk keeps the whole stack down until it is fixed (or the drop-in is removed with `--remove`). Takes effect from the next boot.
 - `/etc/sysctl.d/90-homeserver-nonlocal-bind.conf` — `net.ipv4.ip_nonlocal_bind=1`, so docker-proxy can bind `10.8.0.1` before `wg0` exists. The firewall still gates who can reach it.
-- `homeserver-docker-forward.service` (+ `/usr/local/bin/homeserver-docker-forward`) — re-allows forwarding for libvirt VMs (`virbr0`) and WireGuard clients (`wg0`) past Docker's `FORWARD` DROP policy, re-applied every time Docker (re)starts. Without it a VM gets a DHCP lease but no internet (hit 2026-09-26 on the `win11` VM right after a Docker restart). See [09-firewall.md](09-firewall.md#docker-vs-vms-and-the-vpn).
+- `homeserver-docker-forward.service` (+ `/usr/local/bin/homeserver-docker-forward`) — re-allows forwarding for VM bridges and WireGuard clients (`HOST_FORWARD_IFACES`: libvirt `virbr+`, VirtualBox `vboxnet+`, VMware `vmnet+`, LXD `lxdbr+`, Incus `incusbr+`, `wg0`) past Docker's `FORWARD` DROP policy, re-applied every time Docker (re)starts. Without it a VM gets a DHCP lease but no internet (hit 2026-09-26 on the `win11` VM right after a Docker restart). See [09-firewall.md](09-firewall.md#docker-vs-vms-and-the-vpn).
 - `homeserver-mount-watch.timer` — every 5 min, a script copied to `/usr/local/bin/` (so it still runs if `/mnt/mydata` itself is missing) checks each data drive is mounted and read-write, and alerts via ntfy's `homeserver-alerts` topic (token reused from `services/ntfy/.env`, re-alerts at most every 6h). Caveat: ntfy's own data lives on `/mnt/mydata`, so a missing `/mnt/mydata` only reaches the journal (`journalctl -u homeserver-mount-watch`) — but with the drop-in above, Docker doesn't start at all in that case either.
 - SELinux boolean `virt_use_fusefs=on` (`setsebool -P`, persistent). `/mnt/media` is NTFS through ntfs-3g (`fuseblk`), which SELinux labels `fusefs_t` and can't be relabelled; with the boolean off, libvirt/QEMU VMs fail with `Could not open '/mnt/media/OS-ISO/<file>.iso': Permission denied` even though the ISO is `rwxrwxrwx` (hit 2026-10-06 installing Win11 in virt-manager). Check with `getsebool virt_use_fusefs`; if it ever fails again, `sudo ausearch -m avc -ts recent` shows the denial. Applied on the host immediately; the script makes it survive a reinstall.
 - Host firewall lockdown (firewalld): on the zone of the default-route interface (`FedoraWorkstation` / `wlp13s0` here) it removes the `1025-65535` tcp+udp allows, keeps only `51820/udp` (WireGuard) and enables masquerade (wg-easy full-tunnel clients). The hand-applied fix from 2026-09-04 was lost in the 2026-10-04 reinstall, which left every high port reachable over the host's public IPv6 address and would have exposed GNOME RDP (3389) the moment it was switched on. Guacamole is unaffected (`guacd` reaches the host over the Docker bridges, firewalld's `docker` zone, target ACCEPT). `--remove` deliberately leaves the firewall as is. Background and manual commands: [09-firewall.md](09-firewall.md).
 - wg-easy host prerequisites: `/etc/modules-load.d/wg-easy.conf` (`iptable_nat`, `ip6table_nat`) and `/etc/sysctl.d/99-wg-easy.conf` (IPv6 forwarding), both applied immediately. wg-easy is `network_mode: host`, so they can't be set from the container; without the modules `wg-quick` fails with `can't initialize iptables table 'nat'`. Lost in the 2026-10-04 reinstall. Details: [wg-easy](services/wg-easy.md#3-kernel-nat-modules).
 - `/etc/systemd/resolved.conf.d/90-homeserver-dns.conf` — `DNS=1.1.1.1 9.9.9.9`, public resolvers next to the router's. On 2026-10-06 the router/ISP DNS timed out (cloudflared `lookup region1.v2.argotunnel.com: i/o timeout` at 10:30/11:00/12:26 IST; later the watchdog's `Could not resolve host`) while the public sites degraded for hours. `DNS=` is tried together with the per-link servers and fails over on timeout; `FallbackDNS=` would not help, since systemd-resolved only uses it when no other server is known. Containers pick it up when they are recreated (Docker reads `/run/systemd/resolve/resolv.conf`). Trade-off: some lookups leave via Cloudflare/Quad9 instead of the ISP.
+- `/etc/sysctl.d/90-homeserver-inotify.conf` (item 12, `make host-inotify`) — `fs.inotify.max_user_instances=1024`, `max_user_watches=524288`. See [Host inotify limits](#host-inotify-limits-hit-when-running-many-containers-at-once). Not undone by `--remove`.
+- WireGuard's `wg0` in firewalld's `trusted` zone (item 13, `make host-wg0-zone`) — without it VPN clients get nothing from `10.8.0.1:<port>`. See [09-firewall.md](09-firewall.md#restoring-fast-direct-access-safely-the-1001-pattern).
+- `browser-lan-block.service` (item 14, `make host-browser-lan-block`) — remote browsers can't reach the LAN. Needs the `homeserver` network, so it is skipped with a warning until the stack has run once. See [browser-hub](services/browser-hub.md).
 - `/etc/udev/rules.d/90-homeserver-sata-alpm.rules`, plus the tuned profile `balanced-nolpm` where tuned is installed. These keep every SATA link at `max_performance`, so the system SSD can't drop off the bus and freeze the host. See [System freezes / SSD drops off the bus](#system-freezes--ssd-drops-off-the-bus-sata-link-power).
 
 **Repo-side guard (no setup needed):** `homeserver.py up`/`update`/`restart` refuse to start a service whose `DATA_ROOT` — or any path-valued var in its own `.env` (`UPLOAD_LOCATION`, `MEDIA_ROOT`, `OS_ISO_ROOT`, …) — sits on an `/etc/fstab` mount that is unmounted or read-only. This only covers starts through `homeserver.py`, not dockerd's own autostart — hence the host fix above.
@@ -633,7 +648,7 @@ tuned-adm active
 **Fix (permanent, item 5 of the boot-safety script):**
 
 ```bash
-sudo bash docker/host-boot-safety.sh      # idempotent; --remove undoes it
+sudo bash docker/host-boot-safety.sh      # idempotent; --revert <item|all> undoes it from the saved original
 ```
 
 It keeps every SATA link at `max_performance` in two ways:

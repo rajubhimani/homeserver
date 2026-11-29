@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-create-site
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - bash
         - -c
@@ -53,7 +53,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - nginx-entrypoint.sh
         envFrom:
@@ -154,7 +154,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - bash
         - -c
@@ -173,7 +173,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-backend
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -335,7 +335,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - bash
         - -c
@@ -354,7 +354,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-queue-long
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         args:
         - bench
         - worker
@@ -412,7 +412,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - bash
         - -c
@@ -431,7 +431,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-queue-short
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         args:
         - bench
         - worker
@@ -598,7 +598,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - bash
         - -c
@@ -617,7 +617,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-scheduler
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         args:
         - bench
         - schedule
@@ -673,7 +673,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         command:
         - bash
         - -c
@@ -692,7 +692,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-websocket
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.61.0
         args:
         - node
         - /home/frappe/frappe-bench/apps/frappe/socketio.js

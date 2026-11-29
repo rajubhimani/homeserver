@@ -56,7 +56,7 @@ spec:
           mountPath: /authentik-data
       containers:
       - name: authentik-server
-        image: ghcr.io/goauthentik/server:2026.8.5
+        image: ghcr.io/goauthentik/server:2026.8.7
         args:
         - server
         envFrom:
@@ -181,7 +181,7 @@ spec:
           mountPath: /authentik-data
       containers:
       - name: authentik-worker
-        image: ghcr.io/goauthentik/server:2026.8.5
+        image: ghcr.io/goauthentik/server:2026.8.7
         args:
         - worker
         envFrom:
