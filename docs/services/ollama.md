@@ -15,6 +15,21 @@ uv run homeserver.py dev up ollama
 
 Downloaded models live at `MODELS_ROOT` in `.env`. The `.env.example` default is `service_data/cache/ollama`, but on this host it is set to `/home/raju/ollama-models` on the NVMe SSD, because `service_data/` sits on a spinning HDD and model load time is disk-bound (a special case for Ollama only). Either location is outside `service_data/data/` so multi-GB model files are never swept into a config-only backup snapshot.
 
+### Models (`make models-*`)
+
+`OLLAMA_PULL_MODELS` in `.env` is the list of models to download (space-separated tags, default `gemma3:4b llama3.1:8b qwen3:14b`). Only the Makefile reads it; Ollama ignores it. The container must be running.
+
+```bash
+make models-pull                    # download everything in OLLAMA_PULL_MODELS
+make models-pull m="phi4:14b"       # or just these
+make models-list                    # installed models;  make models-ps: loaded in RAM now
+make models-rm m="qwen3:14b"        # delete some
+make models-rm-all                  # delete every model (asks first)
+make models-update                  # re-pull every installed model (new builds of the same tag)
+```
+
+All 24 models were deleted on 2026-11-29 to free about 250 GB. Re-pull what you need with the commands above.
+
 ## Using it day to day
 
 Ollama has no web UI of its own — almost everyone should just use [Open WebUI](open-webui.md), which talks to it directly over the internal `homeserver` Docker network (`OLLAMA_BASE_URL=http://ollama:11434`, unauthenticated, container-to-container — this never touches the reverse proxy).

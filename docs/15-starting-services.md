@@ -8,6 +8,7 @@ uv run homeserver.py <dev|prod> <action> <target> [flags]
 
 - **`dev`** publishes ports on all interfaces.
 - **`prod`** binds them to `127.0.0.1` and wg-easy's tunnel address `10.8.0.1` only (see [09 — Firewall](09-firewall.md)).
+- **`make`** wraps the same commands: `make up-core` = `homeserver.py $HOMESERVER_ENV up core`, `make up s="a b"`, `make restart g=notes`, `make down s=x ARGS=--no-backup`, `make restore s=x SNAP=<ts>`; `ENV=prod` overrides `HOMESERVER_ENV` from the root `.env`. `make -n <target>` prints the exact command. Full list: `make help`.
 - **Targets** can be one or more service names, a tier keyword (`min`, `core`, `monitoring`, `daily`, `browser`, `office`, `automation-ai`, `extra`, `all`), `group:<category-or-subcategory>`, or a bundle name such as `browser`.
 
 ## Commands that start services

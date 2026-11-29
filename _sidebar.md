@@ -3,6 +3,7 @@
 - [Home](/)
 
 - Setup Guide
+  - [Installation guide (make)](/INSTALL.md "Fresh machine to running stack, one make command per step, every host fix")
   - [01 — Prepare Data Drive](/docs/01-data-drive.md "Format the data drive, mount it, create the folder structure")
   - [02 — Docker + Shared Network](/docs/02-docker-network.md "Install Docker, create the homeserver bridge network")
   - [03 — Choose Access Method](/docs/03-access.md "Pick Cloudflare (public) or Tailscale (private) — only do one")

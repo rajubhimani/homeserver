@@ -128,6 +128,8 @@ Cloudflare handles TLS. Internal traffic is plain HTTP.
 
 ## Setup path
 
+**Shortest route:** [INSTALL.md](INSTALL.md) walks the whole install with one `make` command per step and links back to the docs below.
+
 Go through these in order. Each doc links to the next.
 
 | # | Doc | What you do |

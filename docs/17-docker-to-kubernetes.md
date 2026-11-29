@@ -67,7 +67,7 @@ curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 |
 
 ### Raise the inotify limits first (required next to Docker)
 
-Docker's containers and the kind node all use inotify, and Linux's defaults (128 instances) run out quickly. The symptom is `Too many open files`, even from `systemd`, which broadcasts `Failed to allocate manager object: Too many open files` to your terminals. Set this once:
+Docker's containers and the kind node all use inotify, and Linux's defaults (128 instances) run out quickly. The symptom is `Too many open files`, even from `systemd`, which broadcasts `Failed to allocate manager object: Too many open files` to your terminals. Set this once with `make host-inotify`, or by hand:
 
 ```bash
 sudo tee /etc/sysctl.d/99-inotify.conf <<'SYSCTL'
