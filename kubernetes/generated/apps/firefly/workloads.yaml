@@ -57,7 +57,7 @@ spec:
           subPath: storage
       containers:
       - name: firefly
-        image: fireflyiii/core:version-6.7.9
+        image: fireflyiii/core:version-6.7.14
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -249,7 +249,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: firefly-importer
-        image: fireflyiii/data-importer:version-2.3.5
+        image: fireflyiii/data-importer:version-2.3.7
         envFrom:
         - configMapRef:
             name: homeserver-root

@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: silverbullet
-        image: ghcr.io/silverbulletmd/silverbullet:2.11.1
+        image: ghcr.io/silverbulletmd/silverbullet:3.0.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -43,7 +43,7 @@ spec:
             command:
             - curl
             - --fail
-            - http://127.0.0.1:3000/.ping
+            - http://127.0.0.1:3000/.instance
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 3
@@ -52,7 +52,7 @@ spec:
             command:
             - curl
             - --fail
-            - http://127.0.0.1:3000/.ping
+            - http://127.0.0.1:3000/.instance
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 6
@@ -61,7 +61,7 @@ spec:
             command:
             - curl
             - --fail
-            - http://127.0.0.1:3000/.ping
+            - http://127.0.0.1:3000/.instance
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 5
@@ -72,7 +72,7 @@ spec:
             memory: 256Mi
         volumeMounts:
         - name: v-silverbullet-data
-          mountPath: /space
+          mountPath: /data
           subPath: space
         securityContext:
           allowPrivilegeEscalation: false

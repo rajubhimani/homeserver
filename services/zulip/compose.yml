@@ -5,7 +5,7 @@ services:
   zulip-db:
     # Zulip's Dockerfile-postgresql rebuilt on PostgreSQL 18 (see postgresql/Dockerfile).
     build: ./postgresql
-    image: homeserver/zulip-postgresql:18-pgroonga4.0.9
+    image: homeserver/zulip-postgresql:18-pgroonga4.1.0
     container_name: zulip-db
     restart: unless-stopped
     secrets:

@@ -44,7 +44,7 @@ services:
       resources:
         limits:
           memory: 256M
-    image: supabase/gotrue:v2.196.0
+    image: supabase/gotrue:v2.199.0
     restart: unless-stopped
     env_file: .env
     environment:
@@ -130,7 +130,7 @@ services:
       resources:
         limits:
           memory: 1G
-    image: supabase/realtime:v2.134.10
+    image: supabase/realtime:v2.177.1
     restart: unless-stopped
     env_file: .env
     environment:
@@ -170,7 +170,7 @@ services:
       resources:
         limits:
           memory: 512M
-    image: supabase/storage-api:v1.74.0
+    image: supabase/storage-api:v1.98.7
     restart: unless-stopped
     env_file: .env
     environment:
@@ -215,14 +215,19 @@ services:
       resources:
         limits:
           memory: 512M
-    image: darthsim/imgproxy:v3.31.4
+    image: ghcr.io/imgproxy/imgproxy:v4.0.25
     restart: unless-stopped
     environment:
       IMGPROXY_BIND: ":5001"
       IMGPROXY_LOCAL_FILESYSTEM_ROOT: /
-      IMGPROXY_USE_ETAG: "true"
+      IMGPROXY_USE_ETAG: "false"
       IMGPROXY_AUTO_WEBP: ${IMGPROXY_AUTO_WEBP}
+      IMGPROXY_JPEG_PROGRESSIVE: "true"
+      IMGPROXY_FORMAT_QUALITY: jpeg=80,avif=62,webp=80
+      # Source limits (upstream's v4 block). All frames of an animation count toward the resolution
       IMGPROXY_MAX_SRC_RESOLUTION: "16.8"
+      IMGPROXY_MAX_SRC_FILE_SIZE: "52428800"
+      IMGPROXY_MAX_ANIMATION_FRAMES: "150"
     volumes:
       - ${DATA_ROOT}/storage:/var/lib/storage
     healthcheck:
@@ -239,7 +244,7 @@ services:
       resources:
         limits:
           memory: 256M
-    image: supabase/postgres-meta:v0.99.0
+    image: supabase/postgres-meta:v0.100.1
     restart: unless-stopped
     env_file: .env
     environment:
@@ -267,7 +272,7 @@ services:
       resources:
         limits:
           memory: 1G
-    image: supabase/edge-runtime:v1.76.2
+    image: supabase/edge-runtime:v1.79.2
     restart: unless-stopped
     env_file: .env
     environment:
@@ -301,7 +306,7 @@ services:
       resources:
         limits:
           memory: 1G
-    image: supabase/studio:2026.09.07-sha-7996410
+    image: supabase/studio:2026.11.23-sha-4a73166
     restart: unless-stopped
     env_file: .env
     environment:
@@ -352,7 +357,7 @@ services:
       resources:
         limits:
           memory: 256M
-    image: envoyproxy/envoy:v1.39.1
+    image: envoyproxy/envoy:v1.39.6
     restart: unless-stopped
     env_file: .env
     environment:
@@ -393,7 +398,7 @@ services:
       resources:
         limits:
           memory: 512M
-    image: supabase/supavisor:2.9.13
+    image: supabase/supavisor:2.10.2
     restart: unless-stopped
     env_file: .env
     environment:

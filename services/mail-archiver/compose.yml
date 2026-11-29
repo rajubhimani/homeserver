@@ -3,7 +3,7 @@
 # see docs/services/shared-postgres.md.
 services:
   mail-archiver:
-    image: s1t5/mailarchiver:2609.1
+    image: s1t5/mailarchiver:2611.3
     container_name: mail-archiver
     deploy:
       resources:

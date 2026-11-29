@@ -73,7 +73,7 @@ services:
       - homeserver
 
   forgejo-runner:
-    image: code.forgejo.org/forgejo/runner:13.2.1
+    image: code.forgejo.org/forgejo/runner:13.2.2
     container_name: forgejo-runner
     deploy:
       resources:

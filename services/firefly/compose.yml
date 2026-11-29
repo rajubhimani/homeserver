@@ -41,7 +41,7 @@ services:
     command: chown -R 33:33 /var/www/html/storage
 
   firefly:
-    image: fireflyiii/core:version-6.7.9
+    image: fireflyiii/core:version-6.7.14
     container_name: firefly
     deploy:
       resources:
@@ -87,7 +87,7 @@ services:
       - homeserver
 
   firefly-importer:
-    image: fireflyiii/data-importer:version-2.3.5
+    image: fireflyiii/data-importer:version-2.3.7
     container_name: firefly-importer
     deploy:
       resources:

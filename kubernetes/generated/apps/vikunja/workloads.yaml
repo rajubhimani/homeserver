@@ -59,7 +59,7 @@ spec:
           subPath: files
       containers:
       - name: vikunja
-        image: vikunja/vikunja:2.7.1
+        image: vikunja/vikunja:2.8.0
         envFrom:
         - configMapRef:
             name: homeserver-root

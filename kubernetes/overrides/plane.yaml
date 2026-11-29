@@ -22,12 +22,12 @@ containers:
       start_period: 10s
       retries: 3
   plane-admin:
-    # The image's own HEALTHCHECK (makeplane/plane-admin:v1.4.2), verbatim (kubernetes/image_healthcheck.py);
+    # The image's own HEALTHCHECK (makeplane/plane-admin:v1.5.1), verbatim (kubernetes/image_healthcheck.py);
     # Kubernetes ignores image healthchecks. tests/test_k8s_sync.py checks it.
     image_healthcheck:
       test:
       - CMD-SHELL
-      - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+      - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
       interval: 30s
       timeout: 5s
       start_period: 10s

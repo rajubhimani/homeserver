@@ -50,7 +50,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: paperless
-        image: ghcr.io/paperless-ngx/paperless-ngx:3.2.1
+        image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root

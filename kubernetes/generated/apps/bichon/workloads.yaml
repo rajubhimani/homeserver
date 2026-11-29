@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: bichon
-        image: rustmailer/bichon:2.1.1
+        image: rustmailer/bichon:2.4.4
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -50,7 +50,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fs http://localhost:${BICHON_HTTP_PORT:-15630}/api/status || exit 1
+            - curl -fs --max-time 4 http://localhost:${BICHON_HTTP_PORT:-15630}/api/status || exit 1
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 3
@@ -59,7 +59,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fs http://localhost:${BICHON_HTTP_PORT:-15630}/api/status || exit 1
+            - curl -fs --max-time 4 http://localhost:${BICHON_HTTP_PORT:-15630}/api/status || exit 1
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 6
@@ -68,7 +68,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fs http://localhost:${BICHON_HTTP_PORT:-15630}/api/status || exit 1
+            - curl -fs --max-time 4 http://localhost:${BICHON_HTTP_PORT:-15630}/api/status || exit 1
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 4
@@ -124,7 +124,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: bichon-init
-        image: curlimages/curl:8.22.0
+        image: curlimages/curl:8.23.0
         command:
         - sh
         - /init-admin.sh

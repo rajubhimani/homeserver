@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: stirling-pdf
-        image: stirlingtools/stirling-pdf:3.0.2
+        image: stirlingtools/stirling-pdf:3.5.0
         envFrom:
         - configMapRef:
             name: homeserver-root

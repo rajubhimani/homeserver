@@ -1,6 +1,6 @@
 services:
   silverbullet:
-    image: ghcr.io/silverbulletmd/silverbullet:2.11.1
+    image: ghcr.io/silverbulletmd/silverbullet:3.0.1
     container_name: silverbullet
     deploy:
       resources:
@@ -9,9 +9,12 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - ${DATA_ROOT}/space:/space
+      # 3.x reads its data folder from /data (/space still works but is deprecated). Same host folder as
+      # before; after the one-time migration it holds spaces.json plus one folder per space.
+      - ${DATA_ROOT}/space:/data
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://127.0.0.1:3000/.ping"]
+      # Upstream's own HEALTHCHECK since 3.0. /.ping answers 401 until the 2.x -> 3.x migration is done.
+      test: ["CMD", "curl", "--fail", "http://127.0.0.1:3000/.instance"]
       interval: 30s
       timeout: 10s
       retries: 3

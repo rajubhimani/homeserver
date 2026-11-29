@@ -593,7 +593,7 @@ spec:
   source:
     repoURL: https://dagster-io.github.io/helm
     chart: dagster
-    targetRevision: 1.13.25
+    targetRevision: 1.13.31
     helm:
       releaseName: dagster
       valuesObject:
@@ -618,7 +618,7 @@ spec:
             httpGet:
               port: 3000
           image:
-            tag: 1.13.25
+            tag: 1.13.31
             pullPolicy: IfNotPresent
           labels:
             app.kubernetes.io/part-of: homeserver
@@ -634,7 +634,7 @@ spec:
         dagsterDaemon:
           enabled: false
           image:
-            tag: 1.13.25
+            tag: 1.13.31
             pullPolicy: IfNotPresent
           labels:
             app.kubernetes.io/part-of: homeserver
@@ -654,7 +654,7 @@ spec:
             port: 4000
             image:
               repository: homeserver/dagster-user-code
-              tag: 1.13.25
+              tag: 1.13.31
               pullPolicy: IfNotPresent
             dagsterApiGrpcArgs:
             - -f

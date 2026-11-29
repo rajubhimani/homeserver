@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: nocodb
-        image: nocodb/nocodb:2026.09.1
+        image: nocodb/nocodb:2026.11.0
         envFrom:
         - configMapRef:
             name: homeserver-root

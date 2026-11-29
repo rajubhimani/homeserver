@@ -42,10 +42,10 @@ All services below must stay in sync. `appflowy_web` uses its own versioning sch
 
 | Service | Image | Version | Notes |
 | --- | --- | --- | --- |
-| Cloud backend | `appflowyinc/appflowy_cloud` | `0.18.11` | Same release line as gotrue |
-| Auth service | `appflowyinc/gotrue` | `0.18.11` | Bumped from `0.17.9` together with admin on 2026-09-30 once `admin_frontend` shipped a `0.18.x` |
-| Admin UI | `appflowyinc/admin_frontend` | `0.18.2` | Keep on the same `0.x` line as gotrue (patch numbers differ upstream) |
-| Web frontend | `appflowyinc/appflowy_web` | `0.18.5` | Own versioning scheme — nginx rewrite handles path differences |
+| Cloud backend | `appflowyinc/appflowy_cloud` | `0.22.2` | Same release line as gotrue (2026-11-29: newest tag; upstream's compose uses `latest`) |
+| Auth service | `appflowyinc/gotrue` | `0.22.2` | 0.18.11 → 0.22.2 on 2026-11-29. Earlier: bumped from `0.17.9` together with admin on 2026-09-30 once `admin_frontend` shipped a `0.18.x` |
+| Admin UI | `appflowyinc/admin_frontend` | `0.21.0` | Keep on the same `0.x` line as gotrue (patch numbers differ upstream) |
+| Web frontend | `appflowyinc/appflowy_web` | `0.21.0` | Own versioning scheme — nginx rewrite handles path differences |
 | Database | `pgvector/pgvector` | `pg16` | — |
 | Cache | `valkey/valkey` | `9.1.2-alpine` | Redis-protocol drop-in ([managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)) |
 

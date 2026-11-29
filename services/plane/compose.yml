@@ -69,7 +69,7 @@ services:
       - homeserver
 
   plane-migrator:
-    image: makeplane/plane-backend:v1.4.3
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-migrator
     deploy:
       resources:
@@ -91,7 +91,7 @@ services:
       - homeserver
 
   plane-api:
-    image: makeplane/plane-backend:v1.4.3
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-api
     deploy:
       resources:
@@ -133,7 +133,7 @@ services:
       - homeserver
 
   plane-worker:
-    image: makeplane/plane-backend:v1.4.3
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-worker
     deploy:
       resources:
@@ -160,7 +160,7 @@ services:
       - homeserver
 
   plane-beat:
-    image: makeplane/plane-backend:v1.4.3
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-beat
     deploy:
       resources:
@@ -183,7 +183,7 @@ services:
       - homeserver
 
   plane-web:
-    image: makeplane/plane-frontend:v1.4.3
+    image: makeplane/plane-frontend:v1.5.1
     container_name: plane-web
     deploy:
       resources:
@@ -201,7 +201,7 @@ services:
       - homeserver
 
   plane-admin:
-    image: makeplane/plane-admin:v1.4.3
+    image: makeplane/plane-admin:v1.5.1
     container_name: plane-admin
     deploy:
       resources:
@@ -221,7 +221,7 @@ services:
       - homeserver
 
   plane-space:
-    image: makeplane/plane-space:v1.4.3
+    image: makeplane/plane-space:v1.5.1
     container_name: plane-space
     deploy:
       resources:
@@ -241,7 +241,7 @@ services:
       - homeserver
 
   plane-proxy:
-    image: makeplane/plane-proxy:v1.4.3
+    image: makeplane/plane-proxy:v1.5.1
     container_name: plane-proxy
     deploy:
       resources:
