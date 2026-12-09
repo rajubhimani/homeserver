@@ -2477,11 +2477,10 @@ def do_restore_host_config(snapshot: str | None, overwrite: bool) -> int:
             return 1
         snap = snaps[-1]
     info(f"Restoring host config from {snap}/...")
-    ok = True
-    for archive in sorted(snap.glob("config_*.tar.gz")):
-        if not restore_config_archive(archive, overwrite=overwrite):
-            ok = False
-    return 0 if ok else 1
+    config = next(snap.glob("config_*.tar.gz"), None)  # at most one per snapshot
+    if config and not restore_config_archive(config, overwrite=overwrite):
+        return 1
+    return 0
 
 
 # ── Actions ──────────────────────────────────────────────────────────
@@ -2997,9 +2996,11 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
                 error(f"  failed to restore volume {base}")
                 ok = False
 
-    for f in sorted(backup_dir.glob("config_*.tar.gz")):
-        if not restore_config_archive(f, overwrite=with_config):
-            ok = False
+    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
+    # pre-upgrade-...) no longer matches the timestamp in the file name.
+    config = next(backup_dir.glob("config_*.tar.gz"), None)
+    if config and not restore_config_archive(config, overwrite=with_config):
+        ok = False
 
     if any(backup_dir.glob(f"{service}_shareddb_*")):
         if shared_db_ready(service, env, provision=False):
