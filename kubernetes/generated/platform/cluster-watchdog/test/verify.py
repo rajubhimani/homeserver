@@ -118,9 +118,10 @@ def verify_checks(run: set[str], ported: set[str], kg, http, tunnel_ready, urls:
     return out
 
 
-def host_checks(root: Path = Path("/")) -> dict[str, tuple[bool, str]]:
+def host_checks(root: Path = Path("/"), disks: tuple[str, ...] = ()) -> dict[str, tuple[bool, str]]:
     """The host-level things that took this stack down before: SATA link power
-    saving (docs/08 'System freezes'), disk I/O pressure, free space."""
+    saving (docs/08 'System freezes'), disk I/O pressure, free space on / and on
+    `disks` (the folders the cluster keeps data in)."""
     out: dict[str, tuple[bool, str]] = {}
     # Only ports with a disk behind them (device/target*): empty ports keep the firmware setting.
     pols = {p.read_text().strip() for p in (root / "sys/class/scsi_host").glob("host*/link_power_management_policy")
@@ -139,10 +140,14 @@ def host_checks(root: Path = Path("/")) -> dict[str, tuple[bool, str]]:
         full = dict(kv.split("=") for kv in psi.read_text().splitlines()[1].split()[1:])
         out["disk I/O pressure (full, 5 min) < 30%"] = (float(full["avg300"]) < 30, f"{full['avg300']}%")
     import shutil
-    for mount in ("/home", "/mnt/mydata"):
-        if Path(mount).exists():
-            u = shutil.disk_usage(mount)
-            out[f"free space on {mount} > 15%"] = (u.free / u.total > 0.15, f"{u.free / u.total:.0%} free")
+    seen: set[int] = set()
+    for mount in ("/", "/home", *disks):
+        p = Path(mount).expanduser()
+        if not p.exists() or (dev := p.stat().st_dev) in seen:
+            continue
+        seen.add(dev)
+        u = shutil.disk_usage(p)
+        out[f"free space on {mount} > 15%"] = (u.free / u.total > 0.15, f"{u.free / u.total:.0%} free")
     return out
 
 

@@ -176,7 +176,7 @@ docker inspect <ctr> --format '{{range .State.Health.Log}}{{.Start}} rc={{.ExitC
 Before resetting Immich and Nextcloud, confirm their user files live outside what `reset` wipes. It never touches secondary roots:
 
 ```bash
-grep -E '^(UPLOAD_LOCATION|USER_DATA_ROOT|OS_ISO_ROOT)=' services/immich/.env services/nextcloud/.env   # on /mnt/media
+grep -E '^(UPLOAD_LOCATION|USER_DATA_ROOT|OS_ISO_ROOT)=' services/immich/.env services/nextcloud/.env   # paths on the media drive, if any
 grep -vE '^\s*#|^\s*$' services/nextcloud/hooks/before-starting/*                                      # no hook touches them
 ```
 

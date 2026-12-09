@@ -41,7 +41,7 @@ uv run homeserver.py dev restart adguard-home
 
 ## Making devices actually use it
 
-Running the container doesn't route anyone's DNS through it — every device still needs to be pointed at `${DNS_BIND_IP}` (this host's LAN IP, e.g. `192.168.1.7`) as its DNS server. Two ways, in order of effort saved:
+Running the container doesn't route anyone's DNS through it — every device still needs to be pointed at `${DNS_BIND_IP}` (this host's LAN IP, e.g. `192.168.1.10`) as its DNS server. Two ways, in order of effort saved:
 
 **Router-level (recommended) — every device gets it automatically, including new ones later:** in the router's admin page, find the DHCP/LAN DNS setting (varies by router — often "DNS Server" or "Primary DNS" under LAN/DHCP settings) and set it to `${DNS_BIND_IP}`. Existing devices pick it up on their next DHCP lease renewal (or reconnect/reboot to force it).
 

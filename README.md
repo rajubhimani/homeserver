@@ -39,7 +39,7 @@ uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 Tiers add up: `up core` also starts `min`. `up all` starts everything, and `down` snapshots running services before stopping them. [`services.json`](services.json) is the source of truth for tiers, categories and the landing page.
 
 - **Traffic:** Cloudflare terminates TLS and reaches the server through an outbound tunnel, so no inbound port is opened. nginx routes by hostname to containers on the `homeserver` Docker network.
-- **Data:** everything persistent lives under `service_data/` (gitignored): `data/` for config and state, `media/` for irreplaceable content, `cache/` for re-creatable files, `backup/` for snapshots. Databases use named Docker volumes.
+- **Data:** everything persistent lives under `DATA_DIR` (root `.env`; default `service_data/`, gitignored): `data/` for config and state, `media/` for irreplaceable content, `cache/` for re-creatable files, `backup/` for snapshots. Databases use named Docker volumes.
 - **Config:** all per-deployment settings live in each service's `.env`, with `.env.example` as the template. Nothing is hardcoded in compose files.
 - **Versions:** every component runs its project's LTS line, or the newest supported release where none exists.
 

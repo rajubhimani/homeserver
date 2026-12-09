@@ -126,7 +126,7 @@ $EDITOR kubernetes/.env
 | `K8S_HTTP_PORT` / `K8S_HTTPS_PORT` | Where the cluster's router listens (loopback only) | `18080` / `18443` |
 | `K8S_FAST_PATH` | SSD folder for databases and small data (storage class `fast`) | `~/k8s-data/fast` |
 | `K8S_BULK_PATH` | SSD folder for larger app data and logs (storage class `bulk`) | `~/k8s-data/bulk` |
-| `K8S_BACKUP_PATH` | HDD folder for the backup store (storage class `backup`): a backup must not share a disk with its data | `/mnt/mydata/k8s-data/backup` |
+| `K8S_BACKUP_PATH` | HDD folder for the backup store (storage class `backup`): a backup must not share a disk with its data | `/mnt/hdd/k8s-data/backup` |
 | `K8S_IMAGES_PATH` | Where the cluster keeps its copy of every image. kind stores images a second time (~35-70 GB). On this host it's on the SSD, which removes the HDD bottleneck of 2026-10-04 | `~/k8s-data/containerd` |
 
 Then:
@@ -554,7 +554,7 @@ uv run kubernetes/k8s.py down cloudflared --env prod && git commit -am "k8s: tun
 uv run kubernetes/cluster.py delete
 uv run kubernetes/cluster.py create
 uv run kubernetes/cluster.py bootstrap --env prod   # ArgoCD starts the running list with empty data
-uv run kubernetes/cluster.py import --env prod --from-export /mnt/mydata/k8s-data/export/<timestamp>
+uv run kubernetes/cluster.py import --env prod --from-export /mnt/hdd/k8s-data/export/<timestamp>
 uv run kubernetes/cluster.py verify --env prod       # every check green before the tunnel goes on
 uv run kubernetes/k8s.py up cloudflared --env prod && git commit -am "k8s: tunnel back on" && git push
 ```
@@ -581,7 +581,6 @@ Kubernetes' guidance is to avoid `hostPort` unless needed. Matching Compose's lo
 | Folder | Mounted | Why |
 |---|---|---|
 | Jellyfin `MEDIA_ROOT` | read-only | Compose mounts it read-only too |
-| Nextcloud `OS_ISO_ROOT` | read-write in `nextcloud`, read-only in `nextcloud-cron` | Exactly Compose's mounts (the read-only flag comes from Compose's `:ro`; the node mount is writable if any container writes) |
 | Immich `UPLOAD_LOCATION` | **read-write** | Immich refuses to start unless it can write its `.immich` check files |
 
 **Immich shares your real photo folder, and Compose snapshots don't include it** (only Immich's database). Before testing Immich on Kubernetes:

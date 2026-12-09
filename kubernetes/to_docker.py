@@ -18,7 +18,7 @@ database.
 What maps to what:
   vol-<svc>-data.tar.gz        -> service_data/data/<svc>/   (the cluster's one volume per service mirrors DATA_ROOT)
   vol-<svc>-<key>.tar.gz       -> Docker volume <svc>_<key>   (a claim with no such Docker volume is a host folder
-                                  there, e.g. Nextcloud's /mnt/seagate: skipped, its real folder is used directly)
+                                  there, e.g. Jellyfin's metadata cache: skipped, its real folder is used directly)
   a shared-DB app's dump       -> <svc>_shareddb_<db>_<ts>.dump|.sql   (homeserver.py restore loads it)
   an own-DB app's dump         -> loaded here into a fresh database in that app's own Postgres container
 Nothing is deleted: the old data stays in service_data/backup/ (Docker's own snapshots) and in the export.

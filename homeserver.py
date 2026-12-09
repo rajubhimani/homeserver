@@ -127,15 +127,14 @@ BASE_DIR = Path(__file__).resolve().parent
 # services/<name>/, one level deeper than the repo root — keeps the root
 # itself to just this script, service_data/, docker/, kubernetes/, and docs.
 SERVICES_DIR = BASE_DIR / "services"
-# service_data/data/<service>/  — live data, bind-mounted into containers
-# service_data/backup/<service>/<YYYYMMDD-HHMMSS>/  — timestamped snapshots
-# service_data/db_dump/<service>/<YYYYMMDD-HHMMSS>/  — logical Postgres dumps,
-#   used by 'migrate' (e.g. Debian->Alpine image migration) — see 'dump'/'migrate'
-# These stay directly under BASE_DIR, not SERVICES_DIR — service_data/ is a
-# sibling of services/, not nested inside it.
-SERVICE_DATA_ROOT = BASE_DIR / "service_data" / "data"
-BACKUP_ROOT = BASE_DIR / "service_data" / "backup"
-DB_DUMP_ROOT = BASE_DIR / "service_data" / "db_dump"
+# DATA_DIR (root .env; default <repo>/service_data) holds everything a service keeps:
+#   data/<service>/                       live data, bind-mounted into containers (snapshotted)
+#   cache/<service>/                      regenerable (never snapshotted)
+#   backup/<service>/<YYYYMMDD-HHMMSS>/   timestamped snapshots (BACKUP_ROOT can move them)
+#   db_dump/<service>/<YYYYMMDD-HHMMSS>/  logical dumps for 'dump'/'migrate'
+# MEDIA_DIR (root .env; default DATA_DIR/media) holds the big media folders: media/<service>/.
+# Set below, once the root .env is read.
+LEGACY_DATA_DIR = BASE_DIR / "service_data"  # what every .env.example's ../../service_data/... means
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -156,29 +155,50 @@ def load_env_file(path: Path) -> dict[str, str]:
     return result
 
 
-def _custom_env_path(service: str, key: str, default: Path) -> Path | None:
-    """A path-valued KEY from services/<service>/.env, when it names a custom
-    place: absolute, ~, or relative to the service's folder. None when it is
-    unset, empty, or points at the default spot anyway (the .env.example
-    value), so the default keeps following SERVICE_DATA_ROOT."""
+def _env_path(service: str, val: str) -> Path:
+    """A path from services/<service>/.env the way Compose reads it: absolute, ~, or relative to the service folder."""
+    p = Path(os.path.expanduser(val))
+    return Path(os.path.normpath(p if p.is_absolute() else SERVICES_DIR / service / p))
+
+
+def _under_data_dir(rel: Path) -> Path:
+    """service_data/<rel> moved to where DATA_DIR/MEDIA_DIR say: data/ -> SERVICE_DATA_ROOT, media/ -> MEDIA_DIR,
+    anything else (cache/, stacks/, ...) -> DATA_DIR."""
+    head, *rest = rel.parts or (".",)
+    if head == "data":
+        return SERVICE_DATA_ROOT.joinpath(*rest)
+    if head == "media":
+        return MEDIA_DIR.joinpath(*rest)
+    return DATA_DIR.joinpath(head, *rest)
+
+
+def managed_path_keys(service: str) -> list[str]:
+    """The service's path settings that follow DATA_DIR/MEDIA_DIR: DATA_ROOT, plus every key whose .env.example
+    value is under ../../service_data/ (UPLOAD_LOCATION, MEDIA_ROOT, CACHE_ROOT, MODELS_ROOT, ...)."""
+    example = load_env_file(SERVICES_DIR / service / ".env.example")
+    keys = [k for k, v in example.items() if _env_path(service, v).is_relative_to(LEGACY_DATA_DIR)] if example else []
+    return keys if "DATA_ROOT" in keys else ["DATA_ROOT", *keys]
+
+
+def service_path(service: str, key: str) -> Path | None:
+    """Where a service's path setting KEY lives on the host. A value in its .env that points somewhere else
+    (absolute, ~, or relative to the service folder) wins. Empty, unset, or anywhere under the repo's
+    service_data/ (every .env.example default) follows DATA_DIR/MEDIA_DIR, so existing .env files move with
+    them. None when KEY isn't a path setting at all."""
     val = load_env_file(SERVICES_DIR / service / ".env").get(key, "").strip()
     if not val:
-        return None
-    p = Path(os.path.expanduser(val))
-    if not p.is_absolute():
-        p = SERVICES_DIR / service / p
-    p = Path(os.path.normpath(p))
-    return None if p == default else p
+        val = load_env_file(SERVICES_DIR / service / ".env.example").get(key, "").strip()
+        if not val:
+            return None
+    p = _env_path(service, val)
+    return _under_data_dir(p.relative_to(LEGACY_DATA_DIR)) if p.is_relative_to(LEGACY_DATA_DIR) else p
 
 
 def data_root_for(service: str) -> Path:
-    """Where a service's DATA_ROOT lives on the host: DATA_ROOT from its .env
-    when custom, else the automatic SERVICE_DATA_ROOT/<service>. Every caller
-    (compose's DATA_ROOT, backup, restore, reset, mount check) goes through
-    this, so a custom path is backed up and restored from where the data
-    really is."""
-    custom = _custom_env_path(service, "DATA_ROOT", BASE_DIR / "service_data" / "data" / service)
-    return custom or SERVICE_DATA_ROOT / service
+    """Where a service's DATA_ROOT lives on the host: a custom DATA_ROOT from its .env, else the automatic
+    SERVICE_DATA_ROOT/<service>. Every caller (compose's DATA_ROOT, backup, restore, reset, mount check) goes
+    through this, so a custom path is backed up and restored from where the data really is."""
+    return service_path(service, "DATA_ROOT") or SERVICE_DATA_ROOT / service
 
 
 
@@ -196,6 +216,18 @@ def load_services_json(path: Path) -> dict:
 
 
 _ROOT_ENV = load_env_file(BASE_DIR / ".env")
+
+
+def root_path(root_env: dict[str, str], key: str, default: Path) -> Path:
+    """A folder from the root .env: absolute, ~, or relative to this repo. Unset or empty = default."""
+    val = root_env.get(key, "").strip()
+    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val))) if val else default
+
+
+DATA_DIR = root_path(_ROOT_ENV, "DATA_DIR", LEGACY_DATA_DIR)
+MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR", DATA_DIR / "media")
+SERVICE_DATA_ROOT = DATA_DIR / "data"
+DB_DUMP_ROOT = DATA_DIR / "db_dump"
 
 DOMAIN = _ROOT_ENV.get("DOMAIN", "yourdomain.com")
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
@@ -239,13 +271,10 @@ BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 RESET_BACKUP_RETENTION = int(_ROOT_ENV.get("RESET_BACKUP_RETENTION", "5"))
 # BACKUP_ROOT in the root .env moves every service's snapshots
 # (<BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*) off the default
-# service_data/backup/: absolute, ~, or relative to this repo. Unset or empty
+# DATA_DIR/backup/: absolute, ~, or relative to this repo. Unset or empty
 # keeps the default.
 def backup_root_from(root_env: dict[str, str]) -> Path:
-    val = root_env.get("BACKUP_ROOT", "").strip()
-    if not val:
-        return BASE_DIR / "service_data" / "backup"
-    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val)))
+    return root_path(root_env, "BACKUP_ROOT", DATA_DIR / "backup")
 
 
 BACKUP_ROOT = backup_root_from(_ROOT_ENV)
@@ -1421,7 +1450,13 @@ def compose_files_all(service: str) -> list[Path]:
 
 def compose_env(service: str) -> dict[str, str]:
     env = dict(os.environ)
+    # Every path setting, resolved: the shell env wins over the service's .env in Compose's interpolation.
+    for key in managed_path_keys(service):
+        if (p := service_path(service, key)) is not None:
+            env[key] = str(p)
     env["DATA_ROOT"] = str(data_root_for(service))
+    env["DATA_DIR"] = str(DATA_DIR)
+    env["MEDIA_DIR"] = str(MEDIA_DIR)
     env["DOMAIN"] = DOMAIN
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
@@ -2298,6 +2333,44 @@ def fstab_mountpoints() -> list[str]:
     return sorted(set(mps), key=len, reverse=True)
 
 
+def fstab_mount_of(path: Path, mountpoints: list[str]) -> str | None:
+    """The /etc/fstab mount point (not /) that holds path, from the fstab alone, so it works while unmounted."""
+    real = os.path.realpath(path)
+    return next((m for m in mountpoints if real == m or real.startswith(m + "/")), None)
+
+
+def host_mounts() -> tuple[list[str], list[str]]:
+    """(data, media): the fstab mount points the stack's folders live on, for docker/host-boot-safety.sh
+    (Docker waits for them at boot, a timer alerts when one drops). data = the repo, DATA_DIR and BACKUP_ROOT;
+    media = MEDIA_DIR and every configured service's path settings (a custom UPLOAD_LOCATION, ...) not already in data.
+    Both empty on a single-disk machine."""
+    mps = fstab_mountpoints()
+    data = {m for p in (BASE_DIR, DATA_DIR, BACKUP_ROOT) if (m := fstab_mount_of(p, mps))}
+    configured = sorted(d.name for d in SERVICES_DIR.iterdir() if (d / ".env").is_file())  # set up on this machine
+    paths = [MEDIA_DIR] + [p for svc in configured for k in managed_path_keys(svc) if (p := service_path(svc, k))]
+    media = {m for p in paths if (m := fstab_mount_of(p, mps))} - data
+    return sorted(data), sorted(media)
+
+
+def do_paths(argv: list[str]) -> int:
+    """'paths': where the data goes. 'paths --mounts data|media': the fstab mount points, space-separated."""
+    if "--mounts" in argv:
+        which = argv[argv.index("--mounts") + 1] if argv.index("--mounts") + 1 < len(argv) else ""
+        if which not in ("data", "media"):
+            error("usage: homeserver.py paths [--mounts data|media]")
+            return 1
+        data, media = host_mounts()
+        print(" ".join(data if which == "data" else media))
+        return 0
+    data, media = host_mounts()
+    print(f"DATA_DIR     {DATA_DIR}")
+    print(f"MEDIA_DIR    {MEDIA_DIR}")
+    print(f"BACKUP_ROOT  {BACKUP_ROOT}")
+    print(f"data drives  {' '.join(data) or '- (same disk as the system)'}")
+    print(f"media drives {' '.join(media) or '-'}")
+    return 0
+
+
 def check_data_mounts(service: str) -> bool:
     """Refuse to start a service whose host data paths sit on an fstab mount
     that isn't mounted, or is mounted read-only. Both data drives here are
@@ -2311,15 +2384,15 @@ def check_data_mounts(service: str) -> bool:
     if not mountpoints:
         return True
     svc_dir = SERVICES_DIR / service
-    paths = [data_root_for(service)]
+    paths = [data_root_for(service)] + [p for k in managed_path_keys(service) if (p := service_path(service, k))]
     for key, val in load_env_file(svc_dir / ".env").items():
-        if key != "DATA_ROOT" and val.startswith(("/", "./", "../")):
-            paths.append(svc_dir / val)
+        if key != "DATA_ROOT" and val.startswith(("/", "./", "../", "~")):
+            paths.append(service_path(service, key) or _env_path(service, val))
 
     problems = set()
     for p in paths:
         real = os.path.realpath(p)
-        mp = next((m for m in mountpoints if real == m or real.startswith(m + "/")), None)
+        mp = fstab_mount_of(p, mountpoints)
         if mp is None:
             continue
         if not os.path.ismount(mp):
@@ -2418,8 +2491,13 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
     # then died with PermissionError creating service_data/backup/. Only for
     # services that actually mount DATA_ROOT: an empty dir would otherwise
     # look like live data to the auto-restore check above on the next up.
-    if any("DATA_ROOT" in f.read_text() for f in files if f.is_file()):
+    texts = [f.read_text() for f in files if f.is_file()]
+    if any("DATA_ROOT" in t for t in texts):
         data_root_for(service).mkdir(parents=True, exist_ok=True)
+    # The other path settings (MEDIA_ROOT, CACHE_ROOT, ...) the same way, for the same reason.
+    for key in managed_path_keys(service):
+        if key != "DATA_ROOT" and any("${" + key in t for t in texts) and (p := service_path(service, key)):
+            p.mkdir(parents=True, exist_ok=True)
 
     if profile:
         info(f"Starting {service} ({env}) --profile {profile}...")
@@ -3099,7 +3177,7 @@ def _compact_docker_vhdx(vhdx: Path) -> None:
 # itself so unpushed commits survive too. Regenerable things are left out.
 
 ARCHIVE_SKIP_IGNORED = ("service_data", ".venv/", "__pycache__/", ".pytest_cache/", ".ruff_cache/", "node_modules/")
-ARCHIVE_EXCLUDES = ["service_data/cache", "*/__pycache__"]
+ARCHIVE_EXCLUDES = ["service_data/cache", "service_data/media", "*/__pycache__"]
 
 
 def archive_ignored_paths() -> list[str]:
@@ -3150,14 +3228,12 @@ def archive_meta(meta_dir: Path, running: list[str]) -> None:
         "  git clone <staging>/meta/homeserver.bundle homeserver\n"
         "  git -C homeserver checkout <branch from MANIFEST.txt>\n"
         "  cp -a <staging>/homeserver/. homeserver/   ('/.', not '/*': .env is a dotfile)\n"
-        "  sudo mv <staging>/service_data <data drive>/service_data\n"
-        "  ln -s <data drive>/service_data homeserver/service_data\n"
+        "  sudo mv <staging>/service_data <DATA_DIR>   (empty DATA_DIR = homeserver/service_data)\n"
         "  backup/ present? It is BACKUP_ROOT from .env: move it back there\n"
         "  edit homeserver/.env for this machine (RUNTIME, DOCKER_SOCKET), then:\n"
         "  uv run homeserver.py prod restore all -y   (volumes and databases from snapshots)\n"
         "  uv run homeserver.py prod up all\n"
-        "Not included: media under /mnt/media (Immich photos, Nextcloud user files,\n"
-        "Jellyfin library), service_data/cache, .venv — all regenerable or separate.\n"
+        "Not included: media (MEDIA_DIR: Immich photos, Jellyfin library), service_data/cache, .venv — all regenerable or separate.\n"
     )
 
 
@@ -3201,12 +3277,12 @@ def do_archive(dest: str) -> int:
         warn("  their live service_data/data may be mid-write; snapshots are always consistent.")
         warn("  For a fully consistent archive: 'down all' (or 'backup <service>') first.")
 
-    data_real = (BASE_DIR / "service_data").resolve()
+    data_real = DATA_DIR.resolve()
     # A BACKUP_ROOT moved out of service_data/ (root .env) is packed as its
     # own top-level 'backup/' part, so the archive still holds the snapshots.
     backup_real = BACKUP_ROOT.resolve()
     backup_outside = backup_real.is_dir() and not backup_real.is_relative_to(data_real)
-    needed = tree_size(data_real) - tree_size(data_real / "cache") + (tree_size(backup_real) if backup_outside else 0)
+    needed = tree_size(data_real) - tree_size(data_real / "cache") - tree_size(data_real / "media") + (tree_size(backup_real) if backup_outside else 0)
     free = shutil.disk_usage(dest_dir).free
     if free < needed:
         error(f"Not enough space in {dest_dir}: need up to {needed / 1e9:.1f} GB, {free / 1e9:.1f} GB free")
@@ -3697,6 +3773,9 @@ def main() -> int:
             error("usage: homeserver.py archive <destination-folder>")
             return 1
         return do_archive(argv[1])
+
+    if argv and argv[0] == "paths":
+        return do_paths(argv[1:])
 
     if argv and argv[0] == "fix-network":
         return do_fix_network(assume_yes="--yes" in argv or "-y" in argv)

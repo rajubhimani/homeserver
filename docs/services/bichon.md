@@ -53,7 +53,7 @@ Then choose OAuth2 when adding the account and sign in. **Not yet tested end to 
 
 Everything lives in the `bichon-data` named volume. `homeserver.py down bichon` snapshots it into `service_data/backup/bichon/` like any other named volume. The index, blob store and metadata DB must be backed up together, and a stopped container gives a consistent snapshot. Mail is stored compressed and deduplicated (identical bodies/attachments are stored once), so the volume is usually smaller than the mailbox.
 
-Deliberately a named volume rather than a `service_data/` bind mount: upstream warns that the index gets corrupted on network or unusual filesystems, and `service_data/` can sit on an NTFS/fuseblk drive on some hosts (on this one it's ext4 on `/mnt/mydata`; only `/mnt/media` is NTFS). A named volume keeps Bichon on Docker's own storage either way.
+Deliberately a named volume rather than a `service_data/` bind mount: upstream warns that the index gets corrupted on network or unusual filesystems, and `service_data/` can sit on an NTFS/fuseblk drive on some hosts. A named volume keeps Bichon on Docker's own storage either way.
 
 ## Gotchas
 

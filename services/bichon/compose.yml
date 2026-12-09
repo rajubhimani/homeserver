@@ -18,8 +18,8 @@ services:
       # Named volume, not a service_data/ bind mount: Bichon's Tantivy index
       # + blob store + memdb must sit on a real local filesystem (upstream
       # warns network/odd filesystems corrupt the index), and service_data/
-      # can live on an NTFS/fuseblk drive on some hosts (here /mnt/media is;
-      # /mnt/mydata is ext4). 'down' still snapshots named volumes.
+      # can live on an NTFS/fuseblk drive on some hosts. 'down' still
+      # snapshots named volumes.
       - bichon-data:/data
     # Image's own HEALTHCHECK (curl /api/status) is inherited as-is.
     networks:

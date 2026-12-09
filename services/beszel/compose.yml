@@ -49,9 +49,10 @@ services:
     # sdX names the agent scans, so a reboot reordering sdX on the host can't
     # swap which drive is which. Internal disks only — Docker refuses to start
     # the container if a source device is missing, so a removable USB drive
-    # would block the agent whenever it's unplugged.
+    # would block the agent whenever it's unplugged. Set BESZEL_SMART_DISK in
+    # .env (ls -l /dev/disk/by-id/); unset maps /dev/null, i.e. no S.M.A.R.T.
     devices:
-      - /dev/disk/by-id/ata-WD_Green_2.5_240GB_23410R801995:/dev/sda
+      - ${BESZEL_SMART_DISK:-/dev/null}:/dev/sda
     cap_add:
       - SYS_RAWIO # SATA S.M.A.R.T. via SG_IO (add SYS_ADMIN if an NVMe drive is ever added)
     depends_on:

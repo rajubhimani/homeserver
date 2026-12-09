@@ -14,7 +14,7 @@ def setup_archive(fake, monkeypatch, tmp_path, verify=(True, "homeserver, meta, 
     monkeypatch.setattr(hs, "archive_ignored_paths", lambda: [".env", "services/n8n/.env", "CLAUDE.md"])
     monkeypatch.setattr(hs, "archive_meta", lambda d, running: (d / "README.txt").write_text("x"))
     monkeypatch.setattr(hs, "archive_verify", lambda a: verify)
-    monkeypatch.setattr(hs, "tree_size", lambda p: 0 if p.name == "cache" else 1000)
+    monkeypatch.setattr(hs, "tree_size", lambda p: 0 if p.name in ("cache", "media") else 1000)
     monkeypatch.setattr(hs.shutil, "disk_usage", lambda p: type("U", (), {"free": free})())
     return dest
 
@@ -29,6 +29,7 @@ def test_archive_packs_ignored_files_service_data_and_meta(fake, cli, monkeypatc
     assert "homeserver/.env" in members and "homeserver/services/n8n/.env" in members
     assert "service_data" in members and "meta" in members
     assert "service_data/cache" in excludes, "cache is regenerable and must be left out"
+    assert "service_data/media" in excludes, "media is synced on its own (docs/08), not archived"
     archives = list(dest.glob("homeserver-archive-*.tar.gz"))
     assert len(archives) == 1
     sha = dest / f"{archives[0].name}.sha256"
@@ -63,7 +64,8 @@ def test_ignored_paths_drop_regenerable_and_duplicates(monkeypatch):
 
 def test_archive_packs_a_backup_root_outside_service_data(fake, cli, monkeypatch, tmp_path):
     dest = setup_archive(fake, monkeypatch, tmp_path)
-    (hs.BACKUP_ROOT / "firefly").mkdir(parents=True)  # tmp_path/backup: outside service_data
+    monkeypatch.setattr(hs, "DATA_DIR", tmp_path / "service_data")
+    (hs.BACKUP_ROOT / "firefly").mkdir(parents=True)  # tmp_path/backup: outside DATA_DIR
     monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "archive", str(dest)])
     assert hs.main() == 0
     _, mounts, members, _ = next(e for e in fake.events if e[0] == "archive")
