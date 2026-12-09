@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - nocodb.prajnatech.in
+  - nocodb.yourdomain.com
   rules:
   - backendRefs:
     - name: nocodb

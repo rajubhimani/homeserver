@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - jellyfin.prajnatech.in
+  - jellyfin.yourdomain.com
   rules:
   - backendRefs:
     - name: jellyfin

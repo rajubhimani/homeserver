@@ -2684,7 +2684,9 @@ def render(out: Path) -> list[str]:
     scope = load_scope()
     ported = scope.get("ported") or []
     prod_only = set(scope.get("prod_only") or [])
-    domain = load_env(REPO / ".env").get("DOMAIN") or load_env(REPO / ".env.example").get("DOMAIN", "example.com")
+    # The committed manifests must be the same on every machine, so the domain comes from the tracked
+    # .env.example, never the local .env (a fresh install or a localhost-only PC has no real domain).
+    domain = load_env(REPO / ".env.example").get("DOMAIN", "example.com")
     written = []
     running = {env: running_services(env) for env in ENVS}
     for svc in ported:

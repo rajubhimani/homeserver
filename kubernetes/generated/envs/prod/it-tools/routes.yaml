@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - it-tools.prajnatech.in
+  - it-tools.yourdomain.com
   rules:
   - backendRefs:
     - name: it-tools

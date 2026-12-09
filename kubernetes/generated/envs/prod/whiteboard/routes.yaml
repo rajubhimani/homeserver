@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - whiteboard.prajnatech.in
+  - whiteboard.yourdomain.com
   rules:
   - backendRefs:
     - name: whiteboard

@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - stirling-pdf.prajnatech.in
+  - stirling-pdf.yourdomain.com
   rules:
   - backendRefs:
     - name: stirling-pdf

@@ -8,5 +8,5 @@ metadata:
   labels:
     app.kubernetes.io/part-of: homeserver
 data:
-  DOMAIN: prajnatech.in
+  DOMAIN: yourdomain.com
   TZ: Asia/Kolkata

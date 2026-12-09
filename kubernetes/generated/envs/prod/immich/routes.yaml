@@ -12,8 +12,8 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - immich.prajnatech.in
-  - photos.prajnatech.in
+  - immich.yourdomain.com
+  - photos.yourdomain.com
   rules:
   - backendRefs:
     - name: immich-server
