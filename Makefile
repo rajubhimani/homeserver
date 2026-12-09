@@ -18,7 +18,11 @@ MAKEFLAGS += --no-print-directory
 
 # ── Settings ────────────────────────────────────────────────────────────────
 # Read KEY from an env file (last assignment wins), without sourcing it.
-envget = $(shell sed -n 's/^$(1)=//p' $(2) 2>/dev/null | tail -n1)
+# A .env value the way Docker Compose (and homeserver.py's env_value) reads it: the last KEY= line, inside the
+# quotes when quoted, else up to a " #" comment. HASH: a bare # would start a make comment.
+HASH := \#
+envget = $(shell sed -nE 's/^[[:space:]]*$(1)[[:space:]]*=[[:space:]]*//p' $(2) 2>/dev/null | tail -n1 \
+  | sed -E -e 's/^"([^"]*)".*/\1/;t' -e "s/^'([^']*)'.*/\1/;t" -e 's/[[:space:]]+$(HASH).*//' -e 's/[[:space:]]+$$//')
 
 ENV               ?= $(or $(call envget,HOMESERVER_ENV,.env),dev)
 # The fstab drives DATA_DIR / MEDIA_DIR (root .env) live on, for the host fixes. Override on the command line.

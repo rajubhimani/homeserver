@@ -70,14 +70,26 @@ _Dumper.add_representer(str, _str)
 
 # ── inputs ────────────────────────────────────────────────────────────────
 
+def env_value(raw: str) -> str:
+    """A .env value the way Docker Compose reads it: inside the quotes when quoted, else up to a ' #'
+    comment. The Makefile's envget and kubernetes/generate.py follow the same rule (test_env_parsing.py),
+    so make, these scripts and the containers never see different values."""
+    v = raw.strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        if end > 0:
+            return v[1:end]
+    return re.split(r"\s+#", v, maxsplit=1)[0].rstrip()
+
+
 def load_env(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not path.is_file():
         return out
     for line in path.read_text().splitlines():
-        m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+        m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$", line)
         if m:
-            out[m[1]] = m[2].strip().strip('"').strip("'")
+            out[m[1]] = env_value(m[2])
     return out
 
 
