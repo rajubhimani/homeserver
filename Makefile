@@ -238,7 +238,7 @@ firewall-allow-lan: ## Trust your LAN subnet (direct access without the VPN): LA
 
 # ── Services ────────────────────────────────────────────────────────────────
 ##@ Services (s="svc ..." | g=<group> | t=<tier>, ENV=dev|prod, ARGS="...")
-.PHONY: up down restart logs update backup restore rollback rollback-config snapshots reset dump precreate migrate
+.PHONY: up down restart logs update backup restore restore-host-config rollback rollback-config snapshots reset dump precreate migrate
 up: ## Start services, e.g. make up s="nextcloud immich"
 	$(need_target)$(HS) $(ENV) up $(TARGET) $(ARGS)
 down: ## Stop (snapshots first), e.g. make down s=nextcloud ARGS=--no-backup
@@ -251,8 +251,10 @@ update: ## Snapshot, then pull new images + recreate, e.g. make update s=immich 
 	$(need_target)$(PRE_SNAPSHOT)$(HS) $(ENV) update $(TARGET) $(ARGS)
 backup: ## Snapshot now, e.g. make backup s=vaultwarden
 	$(need_target)$(HS) $(ENV) backup $(TARGET) $(ARGS)
-restore: ## Restore newest snapshot, e.g. make restore s=x [SNAP=<timestamp>]
+restore: ## Restore newest snapshot, e.g. make restore s=x [SNAP=<timestamp>] [ARGS=--with-config]
 	$(need_target)$(HS) $(ENV) restore $(TARGET) $(if $(SNAP),--snapshot $(SNAP)) $(ARGS)
+restore-host-config: ## Put the root .env back from <BACKUP_ROOT>/_host/ [SNAP=<timestamp>] [ARGS=--with-config]
+	$(HS) restore-host-config $(if $(SNAP),--snapshot $(SNAP)) $(ARGS)
 rollback: ## Undo an update: config from git (REF=HEAD) + data from the newest snapshot (SNAP=<ts>)
 	@[ -n "$(s)" ] || { echo 's=<service> needed (one or more)'; exit 1; }
 	@for x in $(s); do $(PY) scripts/rollback_pins.py $$x $(or $(REF),HEAD); done; \

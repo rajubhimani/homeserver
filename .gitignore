@@ -17,6 +17,9 @@ TODO.md
 .claude
 .agents
 .env
+# a config file 'restore --with-config' replaced (homeserver.py restore_config_archive) — holds secrets
+*.pre-restore-*
+*.restore-part
 # Ghostfolio <-> Firefly sync credentials (services/ghostfolio/sync.env.example)
 sync.env
 *.log

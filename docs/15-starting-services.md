@@ -23,7 +23,8 @@ uv run homeserver.py <dev|prod> <action> <target> [flags]
 | `restart <target>` | Recreates the containers (`--force-recreate`) to pick up `.env`/compose changes, then waits until healthy. Starts the service if it was stopped. |
 | `update <target>` / `update running` | Pulls newer images, recreates and waits until healthy. `running` = only what's up now. |
 | `precreate <target> [--update]` | Creates containers **without starting them**, so they appear in Portainer. `--update` rebuilds stopped ones after config changes and never touches running ones. |
-| `restore <service> [--snapshot <ts>]` | Snapshots the current state first, loads the snapshot (latest by default), and starts the service again if it was running. |
+| `restore <service> [--snapshot <ts>] [--with-config]` | Snapshots the current state first, loads the snapshot (latest by default), and starts the service again if it was running. Its config files (`services/<service>/.env`, ...) are put back only where missing. |
+| `restore-host-config [--snapshot <ts>] [--with-config]` | Puts the root `.env` (and other git-ignored files outside `services/`) back from `<BACKUP_ROOT>/_host/`, only where missing. Every `backup` run writes that snapshot. See [08 — Maintenance](08-maintenance.md#config-in-snapshots). |
 | `reset <service\|tier>` | Takes a verified snapshot, keeps it as `reset-backup-<timestamp>` (outside normal retention, newest 5 kept), wipes that service only, and starts it empty. You must type `reset`, or pass `-y`. Undo with `restore <service> --snapshot reset-backup-<timestamp>` (printed at the end). See [08 — Maintenance](08-maintenance.md#fresh-start-of-a-service-reset), and [16 — MIN/CORE reset runbook](16-min-core-reset-runbook.md) for resetting live services and restoring their data. |
 
 ## Flags
@@ -36,6 +37,7 @@ uv run homeserver.py <dev|prod> <action> <target> [flags]
 | `--no-wg` (`prod`) | Doesn't start wg-easy first (step 3 below); it stays as it is, e.g. stopped on purpose. Binding `10.8.0.1` then only works with `net.ipv4.ip_nonlocal_bind=1` (`docker/host-boot-safety.sh`); the flag warns if that is off. |
 | `--no-backup` (`down`) | Stops without taking a snapshot. |
 | `--snapshot <ts>` (`restore`) | Restores a specific snapshot instead of the latest (`snapshots <service>` lists them). |
+| `--with-config` (`restore`, `restore-host-config`) | Also replaces config files that differ from the snapshot's copy. Each replaced file is kept as `<name>.pre-restore-<timestamp>`. |
 | `--image <repo:tag>` (`migrate`) | The Postgres image to migrate a per-service `<service>-db` to. |
 | `-y` / `--yes` | Skips the confirmation that tier, group and bundle commands show, and is required for a non-interactive `reset`. |
 
