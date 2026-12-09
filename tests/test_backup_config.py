@@ -316,3 +316,58 @@ def test_volume_archives_skip_data_folder_and_config(tmp_path):
         (tmp_path / name).write_bytes(b"x")
     assert [(v, f.name) for v, f in hs.volume_archives(tmp_path)] == [
         ("app_cache", "app_cache.tar.gz"), ("app_db", "app_db_20260101-000000.tar.gz")]
+
+
+def test_restore_of_a_running_service_that_lost_its_env(fake, cli, repo, monkeypatch):
+    # Compose refuses to run, even 'down', when an env_file (Firefly: env_file: .env) is missing. Restore stops a
+    # running service for its safety snapshot first, so it has to put the missing config back before that.
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    real_down = fake.compose_down
+
+    def down_needs_env(files, env_name, profile):
+        return env.is_file() and real_down(files, env_name, profile)
+
+    monkeypatch.setattr(fake, "compose_down", down_needs_env)
+    env.unlink()
+    fake.events.clear()
+    assert cli("prod", "restore", svc) == 0
+    assert env.read_text() == "APP_KEY=one"
+    kinds = [e[0] for e in fake.events]
+    assert "down" in kinds and kinds.index("down") < kinds.index("untar_volume"), \
+        "the service must really be stopped before its volumes are overwritten"
+    assert svc in fake.running, "started again, as it was"
+
+
+def test_down_reports_a_compose_down_that_failed(fake, cli, repo, monkeypatch):
+    # It printed "stopped" and returned True whatever compose said, so restore went on to overwrite the volumes
+    # of a database that was still running.
+    svc = daily()
+    seed(fake, svc)
+    monkeypatch.setattr(fake, "compose_down", lambda files, env, profile: False)
+    assert hs.do_down(svc, "prod", None) is False
+    assert not hs.list_snapshots(svc), "no 'safety' snapshot of a service that is still running"
+
+
+def test_restore_stops_when_the_service_cannot_be_stopped(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(fake, "compose_down", lambda files, env_name, profile: False)
+    fake.events.clear()
+    assert cli("prod", "restore", svc) == 1
+    assert not [e for e in fake.events if e[0] == "untar_volume"], "nothing overwritten under a running service"
+
+
+def test_with_config_still_replaces_only_after_the_safety_snapshot(fake, cli, repo, monkeypatch):
+    # The safety snapshot must hold the config as it was before the restore replaced it.
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.write_text("APP_KEY=two")
+    assert cli("prod", "restore", svc, "--with-config") == 0
+    assert env.read_text() == "APP_KEY=one"
+    safety = hs.list_snapshots(svc)[-1]
+    assert members(config_archive(safety)) == {f"services/{svc}/.env": "APP_KEY=two"}
+
+
+def test_with_config_does_not_also_say_to_rerun_with_it(fake, cli, repo, monkeypatch, capsys):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.write_text("APP_KEY=two")
+    assert cli("prod", "restore", svc, "--with-config") == 0
+    assert "run the restore again with --with-config" not in capsys.readouterr().out

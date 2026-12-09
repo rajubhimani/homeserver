@@ -2434,10 +2434,12 @@ def backup_host_config() -> bool:
     return True
 
 
-def restore_config_archive(archive: Path, overwrite: bool) -> bool:
+def restore_config_archive(archive: Path, overwrite: bool, note_kept: bool = True) -> bool:
     """Write a config archive's files back under CONFIG_ROOT. A missing file is written; one that matches is left
     alone; one that differs is kept (with a note) unless overwrite, which replaces it and keeps the old copy as
-    <name>.pre-restore-<ts>. An archive with anything but plain files inside the repo is refused whole."""
+    <name>.pre-restore-<ts>. note_kept=False skips the "take the snapshot's copy with --with-config" note, for a
+    caller that replaces those files itself next. An archive with anything but plain files inside the repo is
+    refused whole."""
     root = CONFIG_ROOT.resolve()
     try:
         with tarfile.open(archive) as tar:
@@ -2473,7 +2475,7 @@ def restore_config_archive(archive: Path, overwrite: bool) -> bool:
             fh.write(data)
         part.replace(target)
         success(f"  restored {name}")
-    if kept:
+    if kept and note_kept:
         warn(f"  kept the current {', '.join(kept)}: differs from the snapshot's copy")
         warn("  (to take the snapshot's copy, run the restore again with --with-config; the current one is kept as <name>.pre-restore-<ts>)")
     return True
@@ -2854,7 +2856,11 @@ def do_down(service: str, env: str, profile: str | None, no_backup: bool = False
         info(f"Stopping {service} --profile {profile}...")
     else:
         info(f"Stopping {service}...")
-    BACKEND.compose_down(files, cenv, profile)
+    if not BACKEND.compose_down(files, cenv, profile):
+        # It used to report "stopped" anyway, so restore went on to overwrite the volumes of a still-running
+        # database. A missing env_file (Firefly's .env) is one way here: compose refuses even 'down' without it.
+        error(f"{service}: docker compose down failed — it may still be running; no snapshot taken")
+        return False
 
     success(f"{service} stopped")
 
@@ -2970,6 +2976,14 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             return True
         backup_dir = snaps[-1]
 
+    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
+    # pre-upgrade-...) no longer matches the timestamp in the file name.
+    config = next(backup_dir.glob("config_*.tar.gz"), None)
+    # Missing config goes back first: compose refuses to run, even to stop the service below, while an env_file
+    # is missing. Only missing files are written here, so nothing the safety snapshot should hold is replaced.
+    if config and not restore_config_archive(config, overwrite=False, note_kept=not with_config):
+        return False
+
     # Back up whatever's there right now before overwriting it — do_down
     # does this automatically as part of stopping.
     was_running = service in get_running_services()
@@ -2999,10 +3013,8 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             error(f"  failed to restore volume {base}")
             ok = False
 
-    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
-    # pre-upgrade-...) no longer matches the timestamp in the file name.
-    config = next(backup_dir.glob("config_*.tar.gz"), None)
-    if config and not restore_config_archive(config, overwrite=with_config):
+    # --with-config: replace changed config only now, after the safety snapshot recorded the current copies.
+    if config and with_config and not restore_config_archive(config, overwrite=True):
         ok = False
 
     if any(backup_dir.glob(f"{service}_shareddb_*")):
