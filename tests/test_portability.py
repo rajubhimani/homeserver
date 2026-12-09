@@ -142,12 +142,11 @@ def test_no_tracked_file_holds_this_machines_paths():
          ids=lambda p: str(p.relative_to(REPO)))
 
 
-def test_fresh_clone_layout_needs_no_settings():
-    # Empty DATA_DIR/MEDIA_DIR/BACKUP_ROOT = everything under <repo>/service_data, as before they existed.
-    data = hs.root_path({}, "DATA_DIR", hs.LEGACY_DATA_DIR)
-    assert data == REPO / "service_data"
-    assert hs.root_path({}, "MEDIA_DIR", data / "media") == data / "media"
-    assert hs.root_path({}, "BACKUP_ROOT", data / "backup") == data / "backup"
+def test_a_fresh_clone_has_no_paths_until_the_user_sets_them():
+    # Nothing is guessed (decided 2026-12-10): empty means not set, and .env.example asks for all three.
+    for key in ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT"):
+        assert hs.root_path({}, key) is None
+    assert {"DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT"} <= {k for k, _ in settings(REPO / ".env.example")}
 
 
 def test_drive_mounts_are_worked_out_not_configured():

@@ -626,7 +626,7 @@ The stack moved from the cluster back to Docker the same day it was proven on ki
 | a shared-database app's dump | `<svc>_shareddb_<db>_<ts>.dump|.sql`, loaded by `homeserver.py restore` |
 | an own-database app's dump | loaded into a fresh database in that app's own Postgres container (extensions first, then the rest, ownership to the app's role) |
 
-Nothing is deleted: before a restore replaces a service's folder or volumes, they are kept as a `pre-k8s-<ts>` snapshot, the old Docker snapshots stay in `service_data/backup/`, and the cluster itself is only stopped.
+Nothing is deleted: before a restore replaces a service's folder or volumes, they are kept as a `pre-k8s-<ts>` snapshot, the old Docker snapshots stay in `<BACKUP_ROOT>/`, and the cluster itself is only stopped.
 
 **The order that was run**
 ```bash

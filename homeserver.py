@@ -129,12 +129,11 @@ BASE_DIR = Path(__file__).resolve().parent
 # services/<name>/, one level deeper than the repo root — keeps the root
 # itself to just this script, service_data/, docker/, kubernetes/, and docs.
 SERVICES_DIR = BASE_DIR / "services"
-# DATA_DIR (root .env; default <repo>/service_data) holds everything a service keeps:
+# DATA_DIR (root .env, required) holds everything a service keeps:
 #   data/<service>/                       live data, bind-mounted into containers (snapshotted)
 #   cache/<service>/                      regenerable (never snapshotted)
-#   backup/<service>/<YYYYMMDD-HHMMSS>/   timestamped snapshots (BACKUP_ROOT can move them)
 #   db_dump/<service>/<YYYYMMDD-HHMMSS>/  logical dumps for 'dump'/'migrate'
-# MEDIA_DIR (root .env; default DATA_DIR/media) holds the big media folders: media/<service>/.
+# MEDIA_DIR (root .env, required) holds the big media folders: <service>/. BACKUP_ROOT (required) the snapshots.
 # Set below, once the root .env is read.
 LEGACY_DATA_DIR = BASE_DIR / "service_data"  # what every .env.example's ../../service_data/... means
 
@@ -230,16 +229,21 @@ def load_services_json(path: Path) -> dict:
 _ROOT_ENV = load_env_file(BASE_DIR / ".env")
 
 
-def root_path(root_env: dict[str, str], key: str, default: Path) -> Path:
-    """A folder from the root .env: absolute, ~, or relative to this repo. Unset or empty = default."""
+def root_path(root_env: dict[str, str], key: str) -> Path | None:
+    """A folder from the root .env: absolute, ~, or relative to this repo. Unset or empty = None: never guessed."""
     val = root_env.get(key, "").strip()
-    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val))) if val else default
+    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val))) if val else None
 
 
-DATA_DIR = root_path(_ROOT_ENV, "DATA_DIR", LEGACY_DATA_DIR)
-MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR", DATA_DIR / "media")
-SERVICE_DATA_ROOT = DATA_DIR / "data"
-DB_DUMP_ROOT = DATA_DIR / "db_dump"
+# Where data, media and snapshots live: set by the user in the root .env, each one, or not at all (decided
+# 2026-12-10). A guessed default once sent restore-host-config to the repo's service_data/ when the root .env was
+# missing, where it reported "no snapshot" instead of "location unknown". None until set; every command that
+# touches data checks paths_ready() first, and other tools use require_path().
+PATH_KEYS = ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT")
+DATA_DIR = root_path(_ROOT_ENV, "DATA_DIR")
+MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR")
+SERVICE_DATA_ROOT = DATA_DIR / "data" if DATA_DIR else None
+DB_DUMP_ROOT = DATA_DIR / "db_dump" if DATA_DIR else None
 
 DOMAIN = _ROOT_ENV.get("DOMAIN", "yourdomain.com")
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
@@ -281,15 +285,31 @@ BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 # reset-backup-<ts> folders (each reset's verified pre-wipe snapshot) to keep
 # per service; they never count against BACKUP_RETENTION. -1 = unlimited.
 RESET_BACKUP_RETENTION = int(_ROOT_ENV.get("RESET_BACKUP_RETENTION", "5"))
-# BACKUP_ROOT in the root .env moves every service's snapshots
-# (<BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*) off the default
-# DATA_DIR/backup/: absolute, ~, or relative to this repo. Unset or empty
-# keeps the default.
-def backup_root_from(root_env: dict[str, str]) -> Path:
-    return root_path(root_env, "BACKUP_ROOT", DATA_DIR / "backup")
+# Every service's snapshots: <BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*, and _host/.
+BACKUP_ROOT = root_path(_ROOT_ENV, "BACKUP_ROOT")
 
 
-BACKUP_ROOT = backup_root_from(_ROOT_ENV)
+def missing_paths() -> list[str]:
+    return [k for k in PATH_KEYS if globals()[k] is None]
+
+
+def paths_ready() -> bool:
+    """True when DATA_DIR, MEDIA_DIR and BACKUP_ROOT are all set; otherwise say which aren't, and how to get the
+    root .env back if it was lost."""
+    missing = missing_paths()
+    if missing:
+        error(f"{', '.join(missing)} not set in the root .env ({BASE_DIR / '.env'}): nothing is guessed")
+        error("  set them there (see .env.example), or, if the .env was lost, bring it back from a backup:")
+        error("  uv run homeserver.py restore-host-config --from <the folder your snapshots are in>")
+    return not missing
+
+
+def require_path(key: str) -> Path:
+    """DATA_DIR, MEDIA_DIR or BACKUP_ROOT for a tool outside main() (kubernetes/): stops when it isn't set."""
+    val = globals()[key]
+    if val is None:
+        sys.exit(f"{key} is not set in the root .env ({BASE_DIR / '.env'}): set it (see .env.example)")
+    return val
 # Config in snapshots: the git-ignored files of the repo under CONFIG_ROOT. A service's snapshot carries those under
 # services/<service>/; the rest (root .env, kubernetes/.env, ...) goes in <BACKUP_ROOT>/_host/<ts>/. Unencrypted for
 # now (decided 2026-12-09): archives are mode 600 in 700 folders. The host fixes' saved originals
@@ -2174,10 +2194,14 @@ def list_snapshots(service: str) -> list[Path]:
     recent snapshots first (found 2026-10-02). Such folders are left alone:
     never restored by default, never pruned; restore one explicitly with
     --snapshot <name>."""
-    svc_dir = BACKUP_ROOT / service
-    if not svc_dir.is_dir():
+    return snapshot_dirs(BACKUP_ROOT / service)
+
+
+def snapshot_dirs(folder: Path) -> list[Path]:
+    """The timestamp-named snapshot folders in one service's backup folder, oldest first."""
+    if not folder.is_dir():
         return []
-    return sorted(p for p in svc_dir.iterdir() if p.is_dir() and SNAPSHOT_NAME.match(p.name))
+    return sorted(p for p in folder.iterdir() if p.is_dir() and SNAPSHOT_NAME.match(p.name))
 
 
 RESET_BACKUP_NAME = re.compile(r"^reset-backup-\d{8}-\d{6}$")
@@ -2514,18 +2538,31 @@ def restore_config_archive(archive: Path, overwrite: bool) -> bool:
     return True
 
 
-def do_restore_host_config(snapshot: str | None, overwrite: bool) -> int:
-    """`restore-host-config [--snapshot <ts>] [--with-config]`: put the root .env (and other non-service config)
-    back from <BACKUP_ROOT>/_host/."""
+def do_restore_host_config(snapshot: str | None, overwrite: bool, from_dir: str | None = None) -> int:
+    """`restore-host-config [--from <folder>] [--snapshot <ts>] [--with-config]`: put the root .env (and other
+    non-service config) back from <BACKUP_ROOT>/_host/. The root .env is what says where BACKUP_ROOT is, so
+    when it is the file that was lost, --from names the folder the snapshots are in (or its _host/ itself)."""
+    if from_dir:
+        base = Path(from_dir).expanduser()
+        host_dir = base / HOST_SNAPSHOT if (base / HOST_SNAPSHOT).is_dir() else base
+        if host_dir.name != HOST_SNAPSHOT or not host_dir.is_dir():
+            error(f"No {HOST_SNAPSHOT}/ folder in {base} (give the folder that holds your snapshots, e.g. <BACKUP_ROOT>)")
+            return 1
+    elif BACKUP_ROOT is None:
+        error("BACKUP_ROOT is not set (root .env missing?), so the host config snapshots can't be found")
+        error("  name the folder your snapshots are in: uv run homeserver.py restore-host-config --from <folder>")
+        return 1
+    else:
+        host_dir = BACKUP_ROOT / HOST_SNAPSHOT
     if snapshot:
-        snap = BACKUP_ROOT / HOST_SNAPSHOT / snapshot
+        snap = host_dir / snapshot
         if not snap.is_dir():
-            error(f"Host config snapshot '{snapshot}' not found in {BACKUP_ROOT / HOST_SNAPSHOT}/")
+            error(f"Host config snapshot '{snapshot}' not found in {host_dir}/")
             return 1
     else:
-        snaps = list_snapshots(HOST_SNAPSHOT)
+        snaps = snapshot_dirs(host_dir)
         if not snaps:
-            error(f"No host config snapshot in {BACKUP_ROOT / HOST_SNAPSHOT}/ (any 'backup' run writes one)")
+            error(f"No host config snapshot in {host_dir}/ (any 'backup' run writes one)")
             return 1
         snap = snaps[-1]
     info(f"Restoring host config from {snap}/...")
@@ -2643,7 +2680,12 @@ def host_mounts() -> tuple[list[str], list[str]]:
 
 
 def do_paths(argv: list[str]) -> int:
-    """'paths': where the data goes. 'paths --mounts data|media': the fstab mount points, space-separated."""
+    """'paths': where the data goes. 'paths --mounts data|media': the fstab mount points, space-separated.
+    Exits 1 while any of DATA_DIR/MEDIA_DIR/BACKUP_ROOT is unset (make host-setup must not skip the drives)."""
+    if missing_paths():
+        for key in PATH_KEYS:
+            print(f"{key:<12} {globals()[key] or 'not set'}")
+        return 0 if paths_ready() else 1
     if "--mounts" in argv:
         which = argv[argv.index("--mounts") + 1] if argv.index("--mounts") + 1 < len(argv) else ""
         if which not in ("data", "media"):
@@ -3847,7 +3889,7 @@ def show_help() -> None:
     print("    python homeserver.py list up | list down                        list only running / only stopped services")
     print("    python homeserver.py status (or ps)                             list every service + every group (tier by tier, marking which are running)")
     print("    python homeserver.py fix-network [--yes]                        recreate any running container detached from the 'homeserver' network")
-    print("    python homeserver.py restore-host-config [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
+    print("    python homeserver.py restore-host-config [--from <dir>] [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
     print()
     print(f"  {BOLD}Environments:{RESET}")
     print("    dev    ports on all interfaces (direct access)")
@@ -4084,6 +4126,8 @@ def main() -> int:
         if len(argv) < 2:
             error("usage: homeserver.py archive <destination-folder>")
             return 1
+        if not paths_ready():
+            return 1
         return do_archive(argv[1])
 
     if argv and argv[0] == "paths":
@@ -4094,7 +4138,8 @@ def main() -> int:
 
     if argv and argv[0] == "restore-host-config":
         snap_arg = argv[argv.index("--snapshot") + 1] if "--snapshot" in argv[:-1] else None
-        return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv)
+        from_arg = argv[argv.index("--from") + 1] if "--from" in argv[:-1] else None
+        return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv, from_dir=from_arg)
 
     if len(argv) < 3:
         show_help()
@@ -4107,6 +4152,8 @@ def main() -> int:
     if env in ("help", "--help", "-h"):
         show_help()
         return 0
+    if env in ("dev", "prod") and not paths_ready():
+        return 1
     if env not in ("dev", "prod"):
         error(f"Unknown env '{env}' — use dev or prod")
         show_help()

@@ -409,3 +409,46 @@ def test_restore_fails_when_the_service_does_not_come_back(fake, cli, repo, monk
     svc, env = backed_up(fake, cli, repo, monkeypatch)
     monkeypatch.setattr(fake, "compose_up", lambda *a, **k: (False, "env file .env not found"))
     assert cli("prod", "restore", svc) == 1
+
+
+
+# ── restore-host-config without the root .env ──
+
+
+def host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    env = repo(".env", "DOMAIN=example.org")
+    assert cli("prod", "backup", svc) == 0
+    env.unlink()
+    backups = hs.BACKUP_ROOT
+    for k in ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT"):  # what a lost root .env means: no path is known
+        monkeypatch.setattr(hs, k, None)
+    return env, backups
+
+
+def test_restore_host_config_without_the_root_env_asks_for_from(fake, cli, repo, monkeypatch, capsys):
+    host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config"])
+    assert hs.main() == 1
+    assert "--from" in capsys.readouterr().out
+
+
+def test_restore_host_config_from_a_backup_folder(fake, cli, repo, monkeypatch):
+    env, backups = host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--from", str(backups)])
+    assert hs.main() == 0
+    assert env.read_text() == "DOMAIN=example.org"
+
+
+def test_restore_host_config_from_the_host_folder_itself(fake, cli, repo, monkeypatch):
+    env, backups = host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--from", str(backups / "_host")])
+    assert hs.main() == 0
+    assert env.read_text() == "DOMAIN=example.org"
+
+
+def test_restore_host_config_from_a_folder_without_host_snapshots(fake, cli, repo, monkeypatch, tmp_path):
+    host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--from", str(tmp_path / "nothing")])
+    assert hs.main() == 1

@@ -79,7 +79,7 @@ install: prereqs ## Set up a fresh clone: Python env, root .env, git hooks, Dock
 	@$(MAKE) env git-hooks network
 	@echo
 	@echo "Next:"
-	@echo "  1. edit .env (DOMAIN, HOMESERVER_ENV, DATA_DIR/MEDIA_DIR)   see INSTALL.md"
+	@echo "  1. edit .env (DOMAIN, HOMESERVER_ENV, DATA_DIR/MEDIA_DIR/BACKUP_ROOT: required)   see INSTALL.md"
 	@echo "  2. make host-check, then make host-setup (or single host-* targets)"
 	@echo "  3. make env s=<service> for each service you start, fill in its .env"
 	@echo "  4. make up-min, then make up-core"
@@ -253,8 +253,8 @@ backup: ## Snapshot now, e.g. make backup s=vaultwarden
 	$(need_target)$(HS) $(ENV) backup $(TARGET) $(ARGS)
 restore: ## Restore newest snapshot, e.g. make restore s=x [SNAP=<timestamp>] [ARGS=--with-config]
 	$(need_target)$(HS) $(ENV) restore $(TARGET) $(if $(SNAP),--snapshot $(SNAP)) $(ARGS)
-restore-host-config: ## Put the root .env back from <BACKUP_ROOT>/_host/ [SNAP=<timestamp>] [ARGS=--with-config]
-	$(HS) restore-host-config $(if $(SNAP),--snapshot $(SNAP)) $(ARGS)
+restore-host-config: ## Put the root .env back from <BACKUP_ROOT>/_host/ [FROM=<backup folder>] [SNAP=<timestamp>] [ARGS=--with-config]
+	$(HS) restore-host-config $(if $(FROM),--from $(FROM)) $(if $(SNAP),--snapshot $(SNAP)) $(ARGS)
 rollback: ## Undo an update: config from git (REF=HEAD) + data from the newest snapshot (SNAP=<ts>)
 	@[ -n "$(s)" ] || { echo 's=<service> needed (one or more)'; exit 1; }
 	@for x in $(s); do $(PY) scripts/rollback_pins.py $$x $(or $(REF),HEAD); done; \
