@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - status.prajnatech.in
+  - status.yourdomain.com
   rules:
   - backendRefs:
     - name: landing

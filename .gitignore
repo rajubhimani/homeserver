@@ -1,6 +1,6 @@
 .DS_Store
 # FUSE artifact left behind when a file is deleted while still open, e.g. by
-# cloudflared-watchdog on the FUSE-mounted HDD (/mnt/mydata) — harmless, regenerates
+# cloudflared-watchdog when the repo is on a FUSE-mounted (e.g. NTFS) drive — harmless, regenerates
 .fuse_hidden*
 /._data
 /._immich

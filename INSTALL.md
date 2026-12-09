@@ -35,7 +35,7 @@ Details: [02 — Docker + shared network](docs/02-docker-network.md). Podman wor
 
 ## 2. Data drive
 
-Format and mount the data drive and add it to `/etc/fstab`, as in [01 — Prepare data drive](docs/01-data-drive.md). Then put the repo (or at least `service_data/`) on it. Note each mount point; step 3 asks for them.
+Optional: on a single disk, skip this step. Otherwise format and mount the drive(s) and add them to `/etc/fstab`, as in [01 — Prepare data drive](docs/01-data-drive.md). Note the folders you want the data and the media in; step 3 asks for them.
 
 ## 3. Repo setup
 
@@ -49,7 +49,7 @@ Runs `uv sync`, creates `.env` from `.env.example` (mode 600), switches git to t
 | --- | --- |
 | `DOMAIN` | your domain, e.g. `example.com` (every service's `.env` uses `${DOMAIN}`) |
 | `HOMESERVER_ENV` | `dev` (ports on every interface) or `prod` (127.0.0.1 + 10.8.0.1 only). The default for every `make` target; override per command with `ENV=prod` |
-| `HOST_DATA_MOUNTS` / `HOST_MEDIA_MOUNTS` | the fstab mount points from step 2, e.g. `/mnt/mydata` and `/mnt/media`. Leave empty on a single-disk laptop |
+| `DATA_DIR` / `MEDIA_DIR` | where every service's data and the media go, e.g. `/mnt/data/homeserver` and `/mnt/media`. Leave empty on a single disk (`service_data/` in the repo). `uv run homeserver.py paths` shows the result, and `make host-setup` finds the drives they're on |
 | `HOMESERVER_USERS` | how many people use it (scales memory limits) |
 | `WG_TUNNEL` | `on` for the 24/7 server with WireGuard, `off` for a laptop |
 | `RUNTIME`, `DOCKER_SOCKET` | Docker (default) or Podman |
@@ -70,11 +70,11 @@ make host-firewall    # ...or one at a time
 | Target | Fixes | Skip it when |
 | --- | --- | --- |
 | `host-inotify` | `too many open files` / containers crash-looping with many containers up: inotify instances 128 → **1024**, watches → 524288 | never |
-| `host-firewall` | firewalld default-deny inbound: removes `1025-65535` tcp/udp, opens only WireGuard (51820/udp), masquerade for VPN clients. **Also applies `host-docker-forward`**, so VMs and VPN clients keep internet access (Docker's `FORWARD` DROP is what cuts them off, not the inbound lockdown) | no firewalld (use the ufw commands in [09](docs/09-firewall.md)) |
-| `host-wg0-zone` | VPN clients get nothing from `10.8.0.1:<port>`: `wg0` goes into the `trusted` zone | `WG_TUNNEL=off` |
+| `host-firewall` | default-deny inbound on whichever firewall the host runs (`HOST_FIREWALL=auto`: firewalld, else ufw, else nftables): only SSH (`HOST_FIREWALL_ALLOW`, default `22/tcp`) and WireGuard (51820/udp) stay open, Docker bridges still reach the host, and any `1025-65535` allow is removed. **Also applies `host-docker-forward`**, so VMs and VPN clients keep internet access (Docker's `FORWARD` DROP is what cuts them off, not the inbound lockdown). Details per firewall: [09](docs/09-firewall.md#default-deny-inbound-make-host-firewall) | a machine you only reach from its own keyboard and never expose |
+| `host-wg0-zone` | VPN clients get nothing from `10.8.0.1:<port>`: `wg0` is let through the firewall (firewalld `trusted` zone, `ufw allow in on wg0`, or an nftables accept) | `WG_TUNNEL=off` |
 | `host-browser-lan-block` | remote-browser containers could reach your LAN and router. Run it after the stack has started once (it needs the `homeserver` network) | you don't run the Browser Hub |
 | `host-docker-forward` | (included in `host-firewall`) VMs have no internet once Docker starts (Docker's `FORWARD` DROP): re-allows libvirt/virt-manager/GNOME Boxes, VirtualBox, VMware, LXD, Incus and wg-easy clients (`HOST_FORWARD_IFACES`), while keeping them out of unpublished container ports | no VMs, no VPN |
-| `host-mounts` | containers wrote to the empty folder under an unmounted data drive at boot: Docker waits for `HOST_*_MOUNTS` | single disk |
+| `host-mounts` | containers wrote to the empty folder under an unmounted data drive at boot: Docker waits for the drives `DATA_DIR`/`MEDIA_DIR` are on | single disk |
 | `host-mount-watch` | ntfy alert every 5 min while a data drive is unmounted or read-only | single disk |
 | `host-nonlocal-bind` | prod ports on `10.8.0.1` fail ("cannot assign requested address") before wg-easy is up | `WG_TUNNEL=off` |
 | `host-wireguard` | wg-easy: `can't initialize iptables table 'nat'`: NAT modules + IPv6 forwarding | `WG_TUNNEL=off` |
@@ -99,9 +99,9 @@ See [docker/README.md](docker/README.md).
 
 | Command | Does |
 | --- | --- |
-| `make firewall-status` | rules on the internet-facing zone, and wg0's zone |
+| `make firewall-status` | which firewall is used and its inbound rules |
 | `make firewall-exposure` | container ports bound beyond 127.0.0.1, and the host's public IPv6 addresses |
-| `make firewall-open PORT=51820/udp` | open one port inbound (firewalld or ufw) |
+| `make firewall-open PORT=51820/udp` | open one port inbound (firewalld, ufw or nftables) |
 | `make firewall-close PORT=3389/tcp` | close it again |
 | `make firewall-allow-lan LAN=192.168.1.0/24` | trust your LAN for direct access without the VPN ([09](docs/09-firewall.md#optional-restoring-lan-direct-access-skipping-the-vpn-entirely)) |
 
@@ -152,6 +152,8 @@ Then:
 | Free disk space | `make gc`, `make orphaned-volumes` |
 | Container unreachable while "healthy" | `make fix-network` |
 | Off-machine copy | `make archive DEST=/run/media/<you>/<disk>/homeserver-backup` |
+| Where data, media and backups go | `make paths` (from `DATA_DIR`/`MEDIA_DIR`/`BACKUP_ROOT` in `.env`) |
+| Database dump / new Postgres image | `make dump s=x`, `make migrate s=x [ARGS="--image <tag>"]` |
 | Ollama models | `make models-list`, `models-pull`, `models-rm m=x`, `models-rm-all`, `models-update` |
 | Tests | `make check` (lint + env layout + tests) |
 
@@ -180,7 +182,7 @@ Everything above can be undone, and every undo puts back what was there before, 
 
 ### Host fixes
 
-The first time a fix changes anything, the script saves what it is about to change under `/var/lib/homeserver-host/original/<item>/`: the files it writes (or the fact that they didn't exist), the firewalld zone files it edits, and the values it changes (sysctl settings, the SELinux boolean, which sleep targets were masked, the tuned profile, SATA link policies). Re-running a fix never overwrites that copy.
+The first time a fix changes anything, the script saves what it is about to change under `/var/lib/homeserver-host/original/<item>/`: the files it writes (or the fact that they didn't exist), the firewall's rule files it edits (firewalld zones, ufw's rule files, or its own nftables files), and the values it changes (sysctl settings, the SELinux boolean, which sleep targets were masked, the tuned profile, SATA link policies). Re-running a fix never overwrites that copy.
 
 | Command | Does |
 | --- | --- |
@@ -190,7 +192,7 @@ The first time a fix changes anything, the script saves what it is about to chan
 | `make host-revert YES=1` | revert all of them, no questions |
 
 - A fix applied before this existed has no saved original; reverting it removes what the script installed and says so.
-- Reverting `firewall` restores the zone exactly, which on this host would re-open `1025-65535` to the internet; the script warns before doing it.
+- Reverting `firewall` restores the firewall's rules exactly as they were, which can re-open `1025-65535` to the internet; the script warns before doing it.
 - `make host-setup` asks the same way: one yes/no per fix with its current state (already-applied fixes default to no). `YES=1` applies all without asking; without a terminal and without `YES=1` it refuses.
 
 ### Service updates

@@ -18,12 +18,24 @@ MAKEFLAGS += --no-print-directory
 
 # ── Settings ────────────────────────────────────────────────────────────────
 # Read KEY from an env file (last assignment wins), without sourcing it.
-envget = $(shell sed -n 's/^$(1)=//p' $(2) 2>/dev/null | tail -n1)
+# A .env value the way Docker Compose (and homeserver.py's env_value) reads it: the last KEY= line, inside the
+# quotes when quoted, else up to a " #" comment. HASH: a bare # would start a make comment.
+HASH := \#
+envget = $(shell sed -nE 's/^[[:space:]]*$(1)[[:space:]]*=[[:space:]]*//p' $(2) 2>/dev/null | tail -n1 \
+  | sed -E -e 's/^"([^"]*)".*/\1/;t' -e "s/^'([^']*)'.*/\1/;t" -e 's/[[:space:]]+$(HASH).*//' -e 's/[[:space:]]+$$//')
 
 ENV               ?= $(or $(call envget,HOMESERVER_ENV,.env),dev)
-HOST_DATA_MOUNTS  ?= $(call envget,HOST_DATA_MOUNTS,.env)
-HOST_MEDIA_MOUNTS ?= $(call envget,HOST_MEDIA_MOUNTS,.env)
+# The fstab drives DATA_DIR / MEDIA_DIR (root .env) live on, for the host fixes. Override on the command line.
+HOST_DATA_MOUNTS  ?= $(shell $(HS) paths --mounts data 2>/dev/null)
+HOST_MEDIA_MOUNTS ?= $(shell $(HS) paths --mounts media 2>/dev/null)
 HOST_FORWARD_IFACES ?= $(call envget,HOST_FORWARD_IFACES,.env)
+HOST_FIREWALL       ?= $(call envget,HOST_FIREWALL,.env)
+HOST_FIREWALL_ALLOW ?= $(call envget,HOST_FIREWALL_ALLOW,.env)
+# Settings both host scripts and docker/firewall.sh read (root .env), passed through sudo.
+FW_ENV = $(if $(HOST_FORWARD_IFACES),HOST_FORWARD_IFACES="$(HOST_FORWARD_IFACES)") \
+         $(if $(HOST_FIREWALL),HOST_FIREWALL="$(HOST_FIREWALL)") \
+         $(if $(HOST_FIREWALL_ALLOW),HOST_FIREWALL_ALLOW="$(HOST_FIREWALL_ALLOW)")
+FW     = sudo env $(FW_ENV) bash docker/firewall.sh
 SUBNET            := $(or $(call envget,HOMESERVER_SUBNET,.env),172.19.0.0/16)
 WG_PORT           ?= 51820
 
@@ -41,8 +53,7 @@ TIERS := min core monitoring daily browser office automation-ai extra all
 # Every update snapshots first, so `make rollback` has the pre-update data to go back to.
 PRE_SNAPSHOT = $(if $(NO_SNAPSHOT),,$(HS) $(ENV) backup $(TARGET) $(ARGS) && )
 
-HOST_SCRIPT = sudo env HOST_DATA_MOUNTS="$(HOST_DATA_MOUNTS)" HOST_MEDIA_MOUNTS="$(HOST_MEDIA_MOUNTS)" \
-              $(if $(HOST_FORWARD_IFACES),HOST_FORWARD_IFACES="$(HOST_FORWARD_IFACES)") \
+HOST_SCRIPT = sudo env HOST_DATA_MOUNTS="$(HOST_DATA_MOUNTS)" HOST_MEDIA_MOUNTS="$(HOST_MEDIA_MOUNTS)" $(FW_ENV) \
               bash docker/host-boot-safety.sh
 host_item   = $(HOST_SCRIPT) --only $(1)
 
@@ -62,13 +73,13 @@ help: ## List every command with what it does
 
 # ── Install ─────────────────────────────────────────────────────────────────
 ##@ Install (fresh clone)
-.PHONY: install prereqs tools-docker tools-uv env env-all env-check git-hooks network
+.PHONY: install prereqs tools-docker tools-uv env env-all env-check git-hooks network paths
 install: prereqs ## Set up a fresh clone: Python env, root .env, git hooks, Docker network
 	$(if $(HAS_UV),uv sync,@echo "uv not found: using python3 directly (make tools-uv to install it)")
 	@$(MAKE) env git-hooks network
 	@echo
 	@echo "Next:"
-	@echo "  1. edit .env (DOMAIN, HOMESERVER_ENV, HOST_*_MOUNTS)      see INSTALL.md"
+	@echo "  1. edit .env (DOMAIN, HOMESERVER_ENV, DATA_DIR/MEDIA_DIR)   see INSTALL.md"
 	@echo "  2. make host-check, then make host-setup (or single host-* targets)"
 	@echo "  3. make env s=<service> for each service you start, fill in its .env"
 	@echo "  4. make up-min, then make up-core"
@@ -111,6 +122,9 @@ env-check: ## List services that have no .env yet, and fix .env permissions (600
 	@missing=$$(for ex in services/*/.env.example; do d=$${ex%/.env.example}; [ -f $$d/.env ] || basename $$d; done | tr '\n' ' '); \
 	  [ -z "$$missing" ] && echo "✔ every service has a .env" || echo "No .env yet (make env s=<name> before starting): $$missing"
 
+paths: ## Where data, media and backups go (DATA_DIR/MEDIA_DIR/BACKUP_ROOT in .env) and which drives they're on
+	@$(HS) paths
+
 git-hooks: ## Use the repo's git hooks (.githooks: checks kubernetes/generated is in sync)
 	git config core.hooksPath .githooks
 	@chmod +x .githooks/* 2>/dev/null || true
@@ -127,7 +141,7 @@ network: ## Create the shared 'homeserver' Docker network (HOMESERVER_SUBNET) if
         host-inotify host-wg0-zone host-browser-lan-block
 
 host-check: ## Show which host fixes are applied (read-only, no sudo)
-	@env HOST_DATA_MOUNTS="$(HOST_DATA_MOUNTS)" HOST_MEDIA_MOUNTS="$(HOST_MEDIA_MOUNTS)" bash docker/host-boot-safety.sh --check || true
+	@env HOST_DATA_MOUNTS="$(HOST_DATA_MOUNTS)" HOST_MEDIA_MOUNTS="$(HOST_MEDIA_MOUNTS)" $(FW_ENV) bash docker/host-boot-safety.sh --check || true
 
 host-setup: ## Go through ALL host fixes, yes/no for each (YES=1: apply all, no questions)
 	$(HOST_SCRIPT) $(if $(YES),--yes)
@@ -158,7 +172,7 @@ host-browser-lan-block: ## Block the remote-browser containers from reaching the
 host-docker-forward: ## Only the VM/VPN internet part of host-firewall (libvirt, VirtualBox, VMware, LXD, Incus)
 	$(call host_item,docker-forward)
 
-host-mounts: ## Docker waits for the data drives at boot (HOST_DATA_MOUNTS/HOST_MEDIA_MOUNTS)
+host-mounts: ## Docker waits for the drives DATA_DIR/MEDIA_DIR are on at boot
 	$(call host_item,mounts)
 
 host-mount-watch: ## Alert via ntfy every 5 min while a data drive is unmounted/read-only
@@ -201,14 +215,8 @@ docker-limits-status: ## Show the caps currently in effect
 # ── Firewall ────────────────────────────────────────────────────────────────
 ##@ Firewall
 .PHONY: firewall-status firewall-exposure firewall-open firewall-close firewall-allow-lan
-FW_ZONE = $$(firewall-cmd --get-zone-of-interface="$$(ip route show default | awk '{print $$5; exit}')" 2>/dev/null || firewall-cmd --get-default-zone)
-
-firewall-status: ## Show the firewall rules on the internet-facing interface (+ wg0, Docker)
-	@if command -v firewall-cmd >/dev/null; then \
-	  z=$(FW_ZONE); echo "Zone on the default-route interface: $$z"; firewall-cmd --zone="$$z" --list-all; \
-	  echo "wg0 zone: $$(firewall-cmd --permanent --get-zone-of-interface=wg0 2>/dev/null || echo none)"; \
-	elif command -v ufw >/dev/null; then sudo ufw status verbose; \
-	else echo "No firewalld or ufw found"; fi
+firewall-status: ## Show the inbound firewall rules (firewalld, ufw or nftables: docker/firewall.sh)
+	@env $(FW_ENV) bash docker/firewall.sh status
 
 firewall-exposure: ## List container ports published beyond 127.0.0.1 and public IPv6 listeners
 	@echo "Container ports bound to every interface (dev mode; public if the host has IPv6):"
@@ -218,28 +226,19 @@ firewall-exposure: ## List container ports published beyond 127.0.0.1 and public
 
 firewall-open: ## Open a port inbound: make firewall-open PORT=51820/udp
 	@[ -n "$(PORT)" ] || { echo "PORT=<n>/<tcp|udp> needed"; exit 1; }
-	@if command -v firewall-cmd >/dev/null; then z=$(FW_ZONE); \
-	  sudo firewall-cmd --permanent --zone="$$z" --add-port=$(PORT) && sudo firewall-cmd --reload; \
-	else sudo ufw allow $(PORT); fi
+	@$(FW) open $(PORT)
 
 firewall-close: ## Close a port inbound: make firewall-close PORT=3389/tcp
 	@[ -n "$(PORT)" ] || { echo "PORT=<n>/<tcp|udp> needed"; exit 1; }
-	@if command -v firewall-cmd >/dev/null; then z=$(FW_ZONE); \
-	  sudo firewall-cmd --permanent --zone="$$z" --remove-port=$(PORT) && sudo firewall-cmd --reload; \
-	else sudo ufw delete allow $(PORT); fi
+	@$(FW) close $(PORT)
 
 firewall-allow-lan: ## Trust your LAN subnet (direct access without the VPN): LAN=192.168.1.0/24
 	@[ -n "$(LAN)" ] || { echo "LAN=<subnet> needed, e.g. LAN=192.168.1.0/24"; exit 1; }
-	@if command -v firewall-cmd >/dev/null; then \
-	  sudo firewall-cmd --permanent --new-zone=lan 2>/dev/null || true; \
-	  sudo firewall-cmd --permanent --zone=lan --add-source=$(LAN); \
-	  sudo firewall-cmd --permanent --zone=lan --set-target=ACCEPT; \
-	  sudo firewall-cmd --reload && firewall-cmd --zone=lan --list-all; \
-	else sudo ufw allow from $(LAN); fi
+	@$(FW) allow-lan $(LAN)
 
 # ── Services ────────────────────────────────────────────────────────────────
 ##@ Services (s="svc ..." | g=<group> | t=<tier>, ENV=dev|prod, ARGS="...")
-.PHONY: up down restart logs update backup restore rollback rollback-config snapshots reset dump precreate
+.PHONY: up down restart logs update backup restore rollback rollback-config snapshots reset dump precreate migrate
 up: ## Start services, e.g. make up s="nextcloud immich"
 	$(need_target)$(HS) $(ENV) up $(TARGET) $(ARGS)
 down: ## Stop (snapshots first), e.g. make down s=nextcloud ARGS=--no-backup
@@ -268,8 +267,10 @@ snapshots: ## List snapshots, e.g. make snapshots s=vaultwarden
 	$(need_target)$(HS) $(ENV) snapshots $(TARGET)
 reset: ## Snapshot + wipe to fresh, e.g. make reset s=x (asks you to type 'reset')
 	$(need_target)$(HS) $(ENV) reset $(TARGET) $(ARGS)
-dump: ## Dump databases to service_data/db_dump, e.g. make dump s=nextcloud
+dump: ## Dump databases to DATA_DIR/db_dump, e.g. make dump s=nextcloud
 	$(need_target)$(HS) $(ENV) dump $(TARGET) $(ARGS)
+migrate: ## Move a service's Postgres to a new image from its latest dump, e.g. make migrate s=forgejo (ARGS="--image <tag>")
+	$(need_target)$(HS) $(ENV) migrate $(TARGET) $(ARGS)
 precreate: ## Create containers without starting (shows in Portainer)
 	$(need_target)$(HS) $(ENV) precreate $(TARGET) $(ARGS)
 
@@ -338,4 +339,4 @@ lint: ## pyflakes over the Python code
 check-env-sections: ## .env/.env.example files are in their Common/Docker/Kubernetes sections
 	uv run scripts/env_sections.py --check --real
 check: lint check-env-sections test ## lint + env layout + tests
-doctor: prereqs network env-check host-check ## Everything at once: tools, network, .env files, host fixes
+doctor: prereqs network env-check paths host-check ## Everything at once: tools, network, .env files, host fixes

@@ -533,6 +533,8 @@ After reimporting, open Docker Desktop → **Settings → Resources → Advanced
 
 `sudo bash docker/host-boot-safety.sh` (item 7) installs `homeserver-nightly-backup.timer`: **every night at 03:00** it runs `homeserver.py prod backup running --no-wg`, which stops each running service for a few seconds, snapshots it into `service_data/backup/<service>/<timestamp>/` on the HDD (or `<BACKUP_ROOT>/<service>/...` when `BACKUP_ROOT` is set in the root `.env`) (the newest `BACKUP_RETENTION`, 5, are kept) and starts it again. A full run is a couple of GB. A night the machine was off runs at the next boot (`Persistent=true`). A failure sends an ntfy alert (same path as the mount watch) and is in the journal.
 
+**A failed snapshot.** If any part of a snapshot fails (a volume, the data folder or the database dump), the command exits non-zero, which triggers that alert. The folder is renamed `<service>/failed-<timestamp>/` so you can look at it, and `restore`, `reset` and the automatic restore never use it. No older snapshot is pruned that night, so a run of bad nights can't push out the good ones. Delete `failed-*` folders by hand once you know why. Each archive is written as `<name>.part`, checked with `gzip -t` and only then given its real name, so a file with a real name is always complete. `restore` and `migrate` stop if their safety snapshot of the running service fails, and leave it running as it was.
+
 Why: after an SSD wipe Docker's volumes are gone (they live in `/var/lib/docker` on the SSD), and the snapshots are what you restore from. On 2026-10-05 the newest were three days old.
 
 - **Next run and history:** `systemctl list-timers homeserver-nightly-backup`, `journalctl -u homeserver-nightly-backup`.
@@ -543,9 +545,9 @@ Why: after an SSD wipe Docker's volumes are gone (they live in `/var/lib/docker`
 
 ## Boot safety
 
-On a reboot, `dockerd` restarts every `restart: unless-stopped` container itself, in parallel, with no `depends_on` ordering and without going through `homeserver.py`. On this Fedora host that produced two failure modes (both hit on 2026-09-25):
+On a reboot, `dockerd` restarts every `restart: unless-stopped` container itself, in parallel, with no `depends_on` ordering and without going through `homeserver.py`. On a host with separate data drives that produced two failure modes (both hit on 2026-09-25):
 
-1. **Containers bind the empty directory under an unmounted data drive.** Both data drives are `nofail` in `/etc/fstab`, so the host boots without waiting for them — Docker started at 08:08:47, `/mnt/mydata` finished mounting at 08:08:56. Containers started in that window got bind mounts pointing at the root disk's empty `/mnt/mydata/...` underlay: data written there is on the wrong disk, and state files look missing (Beszel's agent regenerated its fingerprint → hub rejected it with `fingerprint mismatch` → "server down"; `cloudflared-watchdog` failed because an earlier race had auto-created `watchdog.sh` as a *directory* on the underlay). A `docker restart` of the affected container re-resolves the mount.
+1. **Containers bind the empty directory under an unmounted data drive.** Both data drives are `nofail` in `/etc/fstab`, so the host boots without waiting for them — Docker started at 08:08:47, the data drive finished mounting at 08:08:56. Containers started in that window got bind mounts pointing at the root disk's empty directory under the mount point: data written there is on the wrong disk, and state files look missing (Beszel's agent regenerated its fingerprint → hub rejected it with `fingerprint mismatch` → "server down"; `cloudflared-watchdog` failed because an earlier race had auto-created `watchdog.sh` as a *directory* on the underlay). A `docker restart` of the affected container re-resolves the mount.
 2. **`10.8.0.1` port binds fail.** Every prod service mirrors its ports to `10.8.0.1` (wg-easy's tunnel address), but `wg0` is created by the wg-easy *container*. Anything Docker autostarts first fails with `failed to bind host port 10.8.0.1:<port>/tcp: cannot assign requested address` — and Docker never retries a container that failed during network setup, so it stays `Exited`. The failed attempt can also leave the container with no network endpoint (then `could not translate host name "<x>-db"` / `EAI_AGAIN`) — `homeserver.py fix-network --yes` repairs that.
 
 **Host fix — run once, as root:**
@@ -559,16 +561,16 @@ sudo bash docker/host-boot-safety.sh      # idempotent; --revert <item|all> undo
 # (run via 'bash' -- the file has no execute bit, so 'sudo docker/host-boot-safety.sh' fails)
 ```
 
-The data-drive paths come from `HOST_DATA_MOUNTS` / `HOST_MEDIA_MOUNTS` in the root `.env` (paths that aren't `/etc/fstab` mount points are skipped, so a single-disk machine doesn't get a Docker that refuses to start). Item names: `bash docker/host-boot-safety.sh --list`; [INSTALL.md](../INSTALL.md#4-host-setup-every-fix-this-stack-has-needed) has the table of what each one fixes.
+The data drives are the `/etc/fstab` mount points that `DATA_DIR`, `MEDIA_DIR`, `BACKUP_ROOT` and the repo live on (root `.env`), worked out by `uv run homeserver.py paths`; on a single-disk machine there are none, so Docker never refuses to start. Override with `make host-setup HOST_DATA_MOUNTS=... HOST_MEDIA_MOUNTS=...`. Item names: `bash docker/host-boot-safety.sh --list`; [INSTALL.md](../INSTALL.md#4-host-setup-every-fix-this-stack-has-needed) has the table of what each one fixes.
 
 It installs:
 
-- `/etc/systemd/system/docker.service.d/wait-for-data-mounts.conf` — `RequiresMountsFor=/mnt/mydata /mnt/media` (Docker won't start at all without the repo/`service_data` drive or the media drive — better than writing to the wrong disk; the media drive is required too because Jellyfin/Nextcloud/Immich bind paths on it and dockerd's autostart bypasses `homeserver.py`'s check). Trade-off: a dead or unmounted media disk keeps the whole stack down until it is fixed (or the drop-in is removed with `--remove`). Takes effect from the next boot.
+- `/etc/systemd/system/docker.service.d/wait-for-data-mounts.conf` — `RequiresMountsFor=<data drives> <media drives>` (Docker won't start at all without the repo/`service_data` drive or the media drive — better than writing to the wrong disk; the media drive is required too because Jellyfin/Nextcloud/Immich bind paths on it and dockerd's autostart bypasses `homeserver.py`'s check). Trade-off: a dead or unmounted media disk keeps the whole stack down until it is fixed (or the drop-in is removed with `--remove`). Takes effect from the next boot.
 - `/etc/sysctl.d/90-homeserver-nonlocal-bind.conf` — `net.ipv4.ip_nonlocal_bind=1`, so docker-proxy can bind `10.8.0.1` before `wg0` exists. The firewall still gates who can reach it.
 - `homeserver-docker-forward.service` (+ `/usr/local/bin/homeserver-docker-forward`) — re-allows forwarding for VM bridges and WireGuard clients (`HOST_FORWARD_IFACES`: libvirt `virbr+`, VirtualBox `vboxnet+`, VMware `vmnet+`, LXD `lxdbr+`, Incus `incusbr+`, `wg0`) past Docker's `FORWARD` DROP policy, re-applied every time Docker (re)starts. Without it a VM gets a DHCP lease but no internet (hit 2026-09-26 on the `win11` VM right after a Docker restart). See [09-firewall.md](09-firewall.md#docker-vs-vms-and-the-vpn).
-- `homeserver-mount-watch.timer` — every 5 min, a script copied to `/usr/local/bin/` (so it still runs if `/mnt/mydata` itself is missing) checks each data drive is mounted and read-write, and alerts via ntfy's `homeserver-alerts` topic (token reused from `services/ntfy/.env`, re-alerts at most every 6h). Caveat: ntfy's own data lives on `/mnt/mydata`, so a missing `/mnt/mydata` only reaches the journal (`journalctl -u homeserver-mount-watch`) — but with the drop-in above, Docker doesn't start at all in that case either.
-- SELinux boolean `virt_use_fusefs=on` (`setsebool -P`, persistent). `/mnt/media` is NTFS through ntfs-3g (`fuseblk`), which SELinux labels `fusefs_t` and can't be relabelled; with the boolean off, libvirt/QEMU VMs fail with `Could not open '/mnt/media/OS-ISO/<file>.iso': Permission denied` even though the ISO is `rwxrwxrwx` (hit 2026-10-06 installing Win11 in virt-manager). Check with `getsebool virt_use_fusefs`; if it ever fails again, `sudo ausearch -m avc -ts recent` shows the denial. Applied on the host immediately; the script makes it survive a reinstall.
-- Host firewall lockdown (firewalld): on the zone of the default-route interface (`FedoraWorkstation` / `wlp13s0` here) it removes the `1025-65535` tcp+udp allows, keeps only `51820/udp` (WireGuard) and enables masquerade (wg-easy full-tunnel clients). The hand-applied fix from 2026-09-04 was lost in the 2026-10-04 reinstall, which left every high port reachable over the host's public IPv6 address and would have exposed GNOME RDP (3389) the moment it was switched on. Guacamole is unaffected (`guacd` reaches the host over the Docker bridges, firewalld's `docker` zone, target ACCEPT). `--remove` deliberately leaves the firewall as is. Background and manual commands: [09-firewall.md](09-firewall.md).
+- `homeserver-mount-watch.timer` — every 5 min, a script copied to `/usr/local/bin/` (so it still runs if the data drive itself is missing) checks each data drive is mounted and read-write, and alerts via ntfy's `homeserver-alerts` topic (token reused from `services/ntfy/.env`, re-alerts at most every 6h). Caveat: ntfy's own data lives on the data drive, so a missing data drive only reaches the journal (`journalctl -u homeserver-mount-watch`) — but with the drop-in above, Docker doesn't start at all in that case either.
+- SELinux boolean `virt_use_fusefs=on` (`setsebool -P`, persistent). A drive mounted through ntfs-3g (`fuseblk`) is labelled `fusefs_t` by SELinux and can't be relabelled; with the boolean off, libvirt/QEMU VMs fail with `Could not open '<media drive>/OS-ISO/<file>.iso': Permission denied` even though the ISO is `rwxrwxrwx` (hit 2026-10-06 installing Win11 in virt-manager). Check with `getsebool virt_use_fusefs`; if it ever fails again, `sudo ausearch -m avc -ts recent` shows the denial. Applied on the host immediately; the script makes it survive a reinstall.
+- Host firewall lockdown (firewalld): on the zone of the default-route interface (e.g. `FedoraWorkstation` / `wlp13s0`) it removes the `1025-65535` tcp+udp allows, keeps only `51820/udp` (WireGuard) and enables masquerade (wg-easy full-tunnel clients). The hand-applied fix from 2026-09-04 was lost in the 2026-10-04 reinstall, which left every high port reachable over the host's public IPv6 address and would have exposed GNOME RDP (3389) the moment it was switched on. Guacamole is unaffected (`guacd` reaches the host over the Docker bridges, firewalld's `docker` zone, target ACCEPT). `--remove` deliberately leaves the firewall as is. Background and manual commands: [09-firewall.md](09-firewall.md).
 - wg-easy host prerequisites: `/etc/modules-load.d/wg-easy.conf` (`iptable_nat`, `ip6table_nat`) and `/etc/sysctl.d/99-wg-easy.conf` (IPv6 forwarding), both applied immediately. wg-easy is `network_mode: host`, so they can't be set from the container; without the modules `wg-quick` fails with `can't initialize iptables table 'nat'`. Lost in the 2026-10-04 reinstall. Details: [wg-easy](services/wg-easy.md#3-kernel-nat-modules).
 - `/etc/systemd/resolved.conf.d/90-homeserver-dns.conf` — `DNS=1.1.1.1 9.9.9.9`, public resolvers next to the router's. On 2026-10-06 the router/ISP DNS timed out (cloudflared `lookup region1.v2.argotunnel.com: i/o timeout` at 10:30/11:00/12:26 IST; later the watchdog's `Could not resolve host`) while the public sites degraded for hours. `DNS=` is tried together with the per-link servers and fails over on timeout; `FallbackDNS=` would not help, since systemd-resolved only uses it when no other server is known. Containers pick it up when they are recreated (Docker reads `/run/systemd/resolve/resolv.conf`). Trade-off: some lookups leave via Cloudflare/Quad9 instead of the ISP.
 - `/etc/sysctl.d/90-homeserver-inotify.conf` (item 12, `make host-inotify`) — `fs.inotify.max_user_instances=1024`, `max_user_watches=524288`. See [Host inotify limits](#host-inotify-limits-hit-when-running-many-containers-at-once). Not undone by `--remove`.
@@ -578,20 +580,21 @@ It installs:
 
 **Repo-side guard (no setup needed):** `homeserver.py up`/`update`/`restart` refuse to start a service whose `DATA_ROOT` — or any path-valued var in its own `.env` (`UPLOAD_LOCATION`, `MEDIA_ROOT`, `OS_ISO_ROOT`, …) — sits on an `/etc/fstab` mount that is unmounted or read-only. This only covers starts through `homeserver.py`, not dockerd's own autostart — hence the host fix above.
 
-**`/mnt/media` (NTFS) came up read-only.** The boot journal says `Metadata kept in Windows cache, refused to mount. Falling back to read-only mount` — Windows was last shut down with Fast Startup or hibernation, leaving the volume dirty. Permanent fix: in Windows, `powercfg /h off` (disables both), then shut down fully. To recover from Linux without booting Windows (discards any hibernated Windows session):
+**An NTFS media drive came up read-only.** The boot journal says `Metadata kept in Windows cache, refused to mount. Falling back to read-only mount` — Windows was last shut down with Fast Startup or hibernation, leaving the volume dirty. Permanent fix: in Windows, `powercfg /h off` (disables both), then shut down fully. To recover from Linux without booting Windows (discards any hibernated Windows session):
 
 ```bash
 uv run homeserver.py prod down immich nextcloud jellyfin --no-backup
-sudo umount /mnt/media
-sudo ntfsfix -d /dev/sdb1
-sudo mount /mnt/media && findmnt -no OPTIONS /mnt/media    # should start with rw
+MEDIA=/mnt/media                                         # the drive MEDIA_DIR is on
+sudo umount "$MEDIA"
+sudo ntfsfix -d "$(findmnt -no SOURCE --fstab "$MEDIA")"   # or the partition, e.g. /dev/sdb1
+sudo mount "$MEDIA" && findmnt -no OPTIONS "$MEDIA"         # should start with rw
 uv run homeserver.py prod up immich nextcloud jellyfin
 ```
 
-**After any reboot, check for containers bound to the wrong disk** (compares each `/mnt/mydata` bind's device inside the container with the real one; images without `sh`, e.g. `beszel`/`portainer`, can't be checked this way):
+**After any reboot, check for containers bound to the wrong disk** (set `DATA` to the drive `DATA_DIR` is on; compares each bind under it by device inside the container with the real one; images without `sh`, e.g. `beszel`/`portainer`, can't be checked this way):
 
 ```bash
-real=$(mountpoint -d /mnt/mydata); for c in $(docker ps -q); do n=$(docker inspect $c --format '{{.Name}}'); for s in $(docker inspect $c --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Destination}}|{{.Source}} {{end}}{{end}}'); do dst=${s%%|*}; src=${s#*|}; case $src in /mnt/mydata/*) d=$(docker exec $c sh -c "grep -F ' $dst ' /proc/self/mountinfo | head -1 | cut -d' ' -f3" 2>/dev/null); [ -n "$d" ] && [ "$d" != "$real" ] && echo "BAD $n $dst dev=$d";; esac; done; done
+DATA=/mnt/data; real=$(mountpoint -d "$DATA"); for c in $(docker ps -q); do n=$(docker inspect $c --format '{{.Name}}'); for s in $(docker inspect $c --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Destination}}|{{.Source}} {{end}}{{end}}'); do dst=${s%%|*}; src=${s#*|}; case $src in "$DATA"/*) d=$(docker exec $c sh -c "grep -F ' $dst ' /proc/self/mountinfo | head -1 | cut -d' ' -f3" 2>/dev/null); [ -n "$d" ] && [ "$d" != "$real" ] && echo "BAD $n $dst dev=$d";; esac; done; done
 ```
 
 ### The host went to sleep: every site down for hours
@@ -721,7 +724,7 @@ For every way to start and stop services, see [15 — Starting & Stopping Servic
 ## Off-machine copy (`archive`)
 
 ```bash
-uv run homeserver.py archive "/run/media/raju/My Passport/homeserver-backup"
+uv run homeserver.py archive "/run/media/$USER/<external drive>/homeserver-backup"
 ```
 
 Writes `homeserver-archive-<timestamp>.tar.gz` and a `.sha256` next to it, containing everything a fresh clone can't recreate:
@@ -729,7 +732,7 @@ Writes `homeserver-archive-<timestamp>.tar.gz` and a `.sha256` next to it, conta
 - `service_data/`: every snapshot (the **only** copy of the databases, which are Docker named volumes), the `reset-backup-*` folders, live data and database dumps. `cache/` is left out, since it's regenerable.
 - `meta/`: README with restore steps, a MANIFEST (date, git commit, each service's latest snapshot) and a git bundle of the repo (keeps unpushed commits).
 
-Files are read through a throwaway root container, so root-owned files can't be silently skipped. The command refuses a missing destination or too little space, and only writes the checksum after reading the whole archive back and finding all three parts. If services are running it warns, because their live data may be mid-write (snapshots are always consistent); run it after `down all` for a fully consistent copy. Media under `/mnt/media` isn't included and needs its own sync.
+Files are read through a throwaway root container, so root-owned files can't be silently skipped. The command refuses a missing destination or too little space, and only writes the checksum after reading the whole archive back and finding all three parts. If services are running it warns, because their live data may be mid-write (snapshots are always consistent); run it after `down all` for a fully consistent copy. Media folders outside `service_data/` (e.g. on a media drive) aren't included and need their own sync.
 
 Check a copy later with `sha256sum -c homeserver-archive-<timestamp>.tar.gz.sha256`.
 
@@ -755,9 +758,8 @@ git -C ~/homeserver remote set-url origin <your GitHub URL>
 #    Use "/." and not "/*": the shell's * skips dotfiles such as the root .env.
 cp -a /restore/homeserver/. ~/homeserver/
 
-# 4. service_data on the data drive, symlinked into the repo (this host's layout)
-sudo mv /restore/service_data /mnt/mydata/service_data
-ln -s /mnt/mydata/service_data ~/homeserver/service_data
+# 4. The data back in place: to DATA_DIR from the root .env (empty = service_data/ in the repo).
+sudo mv /restore/service_data ~/homeserver/service_data      # or e.g. /mnt/data/homeserver when DATA_DIR says so
 ```
 
 Then, in `~/homeserver`:
@@ -766,7 +768,7 @@ Then, in `~/homeserver`:
 2. Run `uv sync`.
 3. Run `uv run homeserver.py prod restore all -y`. It loads every service's named volumes (the databases) and data folder from its latest snapshot. Apps on a shared database server start [shared-postgres](services/shared-postgres.md)/[shared-mariadb](services/shared-mariadb.md), recreate their own login and database, and load their dump. Services without a snapshot are skipped and keep the live data that came out of the archive. GitLab is MANUAL-tier, so restore it separately with `restore gitlab` if you use it.
 4. Run `uv run homeserver.py prod up all`, or the tiers you actually want.
-5. Copy the media back on its own (`/mnt/media`: Immich photos, the Jellyfin library, Nextcloud user files). It isn't in the archive.
+5. Copy the media back on its own (Immich photos, the Jellyfin library, Nextcloud user files). It isn't in the archive.
 
 Plain `up` would *not* restore here. Auto-restore only fires when a service has no volumes **and** no `service_data/data/<service>/`, and moving `service_data` into place above already put the data folders back. That's why `restore all` has to be run explicitly.
 
@@ -793,7 +795,7 @@ Example (Vaultwarden, old data on a pendrive):
 
 ```bash
 uv run homeserver.py prod down vaultwarden --no-backup
-sudo rsync -aH --info=progress2 /run/media/raju/Pendrive250/homeserver/service_data/data/vaultwarden/ ~/homeserver/service_data/data/vaultwarden/
+sudo rsync -aH --info=progress2 /run/media/$USER/<pendrive>/homeserver/service_data/data/vaultwarden/ ~/homeserver/service_data/data/vaultwarden/
 uv run homeserver.py prod up vaultwarden
 ```
 
@@ -803,7 +805,7 @@ Gotchas:
 - **Don't register a new account or log in first.** The copy replaces the whole database, so anything created on the empty instance is lost.
 - **Not a snapshot restore.** For data that exists as a snapshot in `service_data/backup/<service>/`, use `restore <service>` instead (see above). This is for a plain copy of the live folder.
 - **Named volumes aren't in the folder.** Databases and other Docker named volumes (Postgres, Nextcloud's `html`/`config`) live under `/var/lib/docker`, not `service_data/data/`. For those use a snapshot or the archive.
-- **Secondary data roots** (`/mnt/media/...` for Immich, Jellyfin, Nextcloud) are separate folders. Copy them on their own, and point the service's `.env` at the new location if it moved.
+- **Secondary data roots** (`UPLOAD_LOCATION`, `MEDIA_ROOT`, … for Immich, Jellyfin, Nextcloud) are separate folders. Copy them on their own, and point the service's `.env` at the new location if it moved.
 
 ## Fresh start of a service (`reset`)
 

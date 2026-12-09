@@ -13,7 +13,7 @@
 uv run homeserver.py dev up ollama
 ```
 
-Downloaded models live at `MODELS_ROOT` in `.env`. The `.env.example` default is `service_data/cache/ollama`, but on this host it is set to `/home/raju/ollama-models` on the NVMe SSD, because `service_data/` sits on a spinning HDD and model load time is disk-bound (a special case for Ollama only). Either location is outside `service_data/data/` so multi-GB model files are never swept into a config-only backup snapshot.
+Downloaded models live at `MODELS_ROOT` in `.env`. The `.env.example` default is `service_data/cache/ollama`, but if `service_data/` sits on a spinning HDD, point it at an SSD instead (e.g. `~/ollama-models`): model load time is disk-bound (a special case for Ollama only). Either location is outside `service_data/data/` so multi-GB model files are never swept into a config-only backup snapshot.
 
 ### Models (`make models-*`)
 

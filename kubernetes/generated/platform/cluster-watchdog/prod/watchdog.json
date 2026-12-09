@@ -1,5 +1,5 @@
 {
- "domain": "prajnatech.in",
+ "domain": "yourdomain.com",
  "namespace": "apps",
  "deployment": "cloudflared",
  "run": [

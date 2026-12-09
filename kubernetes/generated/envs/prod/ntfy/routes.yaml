@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - ntfy.prajnatech.in
+  - ntfy.yourdomain.com
   rules:
   - backendRefs:
     - name: ntfy

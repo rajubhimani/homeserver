@@ -134,7 +134,21 @@ Adding another non-Docker interface that needs to route through this host (a sec
 
 If you use [Guacamole](services/guacamole.md) (or any similar browser-based remote-desktop gateway) to reach a VNC/RDP/SSH service running on the *same host* the gateway itself runs on, that target service still needs to be listening — but it does **not** need to be reachable from the WAN interface. Guacamole's `guacd` container reaches the host over the internal Docker bridge network, not through the host's real network interface at all. That means you can (and should) firewall the WAN-facing interface to reject that port entirely, while the Guacamole path keeps working untouched — the two are on genuinely different network paths, not just different "logical" access methods. Don't reason about this as "the port needs to be open because Guacamole needs it" — it needs to be open on the Docker bridge, not on the interface facing the internet.
 
-## Default-deny inbound: concrete commands
+## Default-deny inbound: `make host-firewall`
+
+`make host-firewall` does all of the below for you on whichever firewall the host runs (`docker/firewall.sh`), and `make host-revert-firewall` puts the rules back exactly as they were:
+
+| Firewall (picked by `HOST_FIREWALL=auto`, or forced) | What the lockdown does |
+| --- | --- |
+| **firewalld** (Fedora/RHEL; used when it is running) | The zone on the default-route interface loses any `1025-65535` allow and keeps its own services (ssh, ...); WireGuard's port and masquerade are added. Docker bridges stay in firewalld's `docker` zone (ACCEPT). |
+| **ufw** (Ubuntu/Debian, many Arch-based desktops; used when enabled) | `default deny incoming`; `HOST_FIREWALL_ALLOW` (default `22/tcp`) and `51820/udp` allowed; Docker's address pool `172.16.0.0/12` allowed so containers still reach the host; any `1025:65535` allow removed; ufw enabled. |
+| **nftables** (anything else with `nft`) | Its own table `inet homeserver_fw`, separate from Docker's: input policy drop; established traffic, loopback, ICMP/ICMPv6, DHCPv6, the Docker bridges, the VM bridges (`HOST_FORWARD_IFACES`), `HOST_FIREWALL_ALLOW` and `51820/udp` accepted. Loaded at boot by `homeserver-firewall.service` from `/etc/homeserver/firewall.nft`; `make firewall-open`/`firewall-allow-lan` add to `/etc/homeserver/firewall.d/`. If the distro's own `nftables.service` also has a drop policy, its rules apply too: a packet must pass both. |
+
+**Keep SSH open on a headless server:** `HOST_FIREWALL_ALLOW` (root `.env`) is the list of ports that stay open besides WireGuard, `22/tcp` by default. Removing SSH from it on a machine you reach over the network locks you out.
+
+`make host-wg0-zone` lets VPN clients through (`wg0`), and `make host-browser-lan-block` adds the remote-browser LAN rules on the same firewall. `make firewall-status` shows which one is in use.
+
+## Default-deny inbound: concrete commands (by hand)
 
 ### Fedora / RHEL (firewalld) — this host's setup, real before/after
 

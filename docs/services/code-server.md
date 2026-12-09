@@ -83,7 +83,7 @@ Not persisted: anything outside `/home/coder` and the workspace (system paths su
 ## Working from the browser
 
 - **Terminal:** `` Ctrl+` ``. It runs in the code-server container (git, curl and the Docker CLI are available; anything else, run in a container via the sidecar).
-- **Several projects:** this host sets `WORKSPACE_ROOT=/mnt/mydata/projects`, so every project is a subfolder of the folder the editor opens. Use File → Open Folder to jump into one (each gets its own window/tab and remembered state), or File → Add Folder to Workspace to keep several side by side in one window (File → Save Workspace As… keeps that set). Clone or create projects from the terminal (`git clone …`) and they appear on the host immediately.
+- **Several projects:** set `WORKSPACE_ROOT` to a projects folder (e.g. `/mnt/data/projects`), so every project is a subfolder of the folder the editor opens. Use File → Open Folder to jump into one (each gets its own window/tab and remembered state), or File → Add Folder to Workspace to keep several side by side in one window (File → Save Workspace As… keeps that set). Clone or create projects from the terminal (`git clone …`) and they appear on the host immediately.
 - **Open another root:** point `WORKSPACE_ROOT` at any host path readable by uid 1000 and `uv run homeserver.py dev restart code-server`.
 - **Previewing a dev server (port forwarding):** code-server's built-in proxy serves `/proxy/<port>/` on the same hostname, so a server on port 3000 (in the editor's terminal or published by a container from the sidecar) is at `https://code-server.<domain>/proxy/3000/`. It reaches only the editor's own localhost, not other containers on the `homeserver` network.
 - **Extensions:** it uses the Open VSX marketplace, not Microsoft's, so a few Microsoft-only extensions are unavailable. Set `EXTENSIONS_GALLERY` to change it.
@@ -96,7 +96,7 @@ Not persisted: anything outside `/home/coder` and the workspace (system paths su
 ## Notes
 
 - Websockets are required (editor, terminal). `nginx-plain`'s block sets the upgrade headers and `proxy_read_timeout 86400s`.
-- `WORKSPACE_ROOT=../..` is relative to `services/code-server/`, i.e. the repo root. `service_data/` inside it is a symlink to `/mnt/mydata/service_data`, which does not exist inside the container, so it shows as a broken link there (harmless).
+- `WORKSPACE_ROOT=../..` is relative to `services/code-server/`, i.e. the repo root. With `DATA_DIR` on another drive the repo's `service_data/` isn't used; an old `service_data` symlink to another drive shows as a broken link inside the container (harmless).
 - Not on Kubernetes: see the reason in `kubernetes/scope.yaml`.
 
 ---

@@ -31,7 +31,7 @@ Used by the stack's own monitors to push real notifications: [Uptime Kuma](uptim
 
 **To subscribe on your phone:** install the ntfy app (link above), tap **+**, server `https://ntfy.${DOMAIN}`, topic `homeserver-alerts`, log in with the `admin` account, **Subscribe**.
 
-**Only one admin account exists** (`admin`) — an earlier `rajubhimani` account was created and then deliberately removed to avoid two overlapping full-access accounts on a single-person instance. If you ever add a real second person, create a dedicated non-admin account for them (`ntfy user add <name>`) rather than sharing `admin`, and grant only the specific topics they need via `ntfy access <name> <topic> <permission>`.
+**Only one admin account exists** (`admin`) — an earlier personal account was created and then deliberately removed to avoid two overlapping full-access accounts on a single-person instance. If you ever add a real second person, create a dedicated non-admin account for them (`ntfy user add <name>`) rather than sharing `admin`, and grant only the specific topics they need via `ntfy access <name> <topic> <permission>`.
 
 **To subscribe in a browser instead:** `https://ntfy.${DOMAIN}/homeserver-alerts` and log in the same way.
 

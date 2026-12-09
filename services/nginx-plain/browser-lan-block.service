@@ -5,7 +5,7 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-# NOT the repo copy under /mnt/mydata — that's a fuseblk (NTFS) mount that
+# NOT the repo copy — if the repo sits on a fuseblk (NTFS) mount it
 # can't hold real Unix execute permissions (same root cause as the Coolify
 # SSH-keys incident, see SERVICE_ROLLOUT.md), so systemd can't exec a script
 # there (confirmed live: "Failed at step EXEC ... Permission denied").
