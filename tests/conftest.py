@@ -227,6 +227,8 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(hs, "SERVICE_DATA_ROOT", tmp_path / "data")
     monkeypatch.setattr(hs, "BACKUP_ROOT", tmp_path / "backup")
     monkeypatch.setattr(hs, "DB_DUMP_ROOT", tmp_path / "db_dump")
+    # Config backup reads the repo's git-ignored files (.env secrets): never this machine's real ones.
+    monkeypatch.setattr(hs, "CONFIG_ROOT", tmp_path / "repo")
     monkeypatch.setattr(hs, "ensure_wg_tunnel_ready", lambda service, env: None)
     monkeypatch.setattr(hs, "WG_TUNNEL", True)  # tests must not depend on this machine's root .env
     monkeypatch.setattr(hs, "check_data_mounts", lambda service: True)

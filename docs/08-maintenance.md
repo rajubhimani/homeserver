@@ -535,6 +535,16 @@ After reimporting, open Docker Desktop → **Settings → Resources → Advanced
 
 **A failed snapshot.** If any part of a snapshot fails (a volume, the data folder or the database dump), the command exits non-zero, which triggers that alert. The folder is renamed `<service>/failed-<timestamp>/` so you can look at it, and `restore`, `reset` and the automatic restore never use it. No older snapshot is pruned that night, so a run of bad nights can't push out the good ones. Delete `failed-*` folders by hand once you know why. Each archive is written as `<name>.part`, checked with `gzip -t` and only then given its real name, so a file with a real name is always complete. `restore` and `migrate` stop if their safety snapshot of the running service fails, and leave it running as it was.
 
+### Config in snapshots
+
+Data without its config can be useless: Firefly's `APP_KEY` in `services/firefly/.env` decrypts its database. So snapshots carry every **git-ignored file** of the repo, the files that exist only on this machine. Git decides, so a new `sync.env` or `.pem` is covered without a code change. Folders git ignores whole (`.venv/`, `research/`, caches), logs and files over 5 MB are left out.
+
+- **A service's files** (`services/<service>/.env`, ...) go into its own snapshot as `config_<timestamp>.tar.gz`.
+- **Everything else** (the root `.env`, `kubernetes/.env`) goes into `<BACKUP_ROOT>/_host/<timestamp>/`, written by every `backup` run, the nightly one included. An unchanged copy writes nothing, so routine backups don't push older, different copies out of `BACKUP_RETENTION`.
+- **Not included:** the host fixes' saved originals in `/var/lib/homeserver-host/original/` (what `host-boot-safety.sh --revert` puts back). They live on the OS disk, so they're lost only together with the OS, and a fresh OS has nothing to revert.
+- **Not encrypted** (decided 2026-12-09, backups stay on this machine): snapshot folders are mode `700`, config archives `600`. Encrypt before copying backups anywhere else.
+- **Restore** puts a config file back only where it is missing; one that changed since is kept, with a note. `--with-config` replaces it and keeps the current copy as `<name>.pre-restore-<timestamp>` (git-ignored). `restore <service>` handles the service's files; `restore-host-config` (`make restore-host-config`) the root `.env`. `reset` never touches config.
+
 Why: after an SSD wipe Docker's volumes are gone (they live in `/var/lib/docker` on the SSD), and the snapshots are what you restore from. On 2026-10-05 the newest were three days old.
 
 - **Next run and history:** `systemctl list-timers homeserver-nightly-backup`, `journalctl -u homeserver-nightly-backup`.

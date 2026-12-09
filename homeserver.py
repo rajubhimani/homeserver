@@ -2,7 +2,7 @@
 """homeserver.py — manage all homeserver services (Python port of homeserver.sh)
 
 Usage:
-  python homeserver.py <env> <up|down|restart|logs|update|backup|restore|snapshots|reset> <min|core|monitoring|daily|browser|office|automation-ai|extra|all|running|group:<name>|service...> [--profile <name>] [--no-backup] [--no-ml] [--no-wg] [--fresh] [--snapshot <ts>] [--yes]
+  python homeserver.py <env> <up|down|restart|logs|update|backup|restore|snapshots|reset> <min|core|monitoring|daily|browser|office|automation-ai|extra|all|running|group:<name>|service...> [--profile <name>] [--no-backup] [--no-ml] [--no-wg] [--fresh] [--snapshot <ts>] [--with-config] [--yes]
 
   Any command targeting a tier keyword (min/core/monitoring/daily/browser/office/automation-ai/extra/all/running),
   'group:<name>', or a bare bundle name (e.g. 'browser') prints the exact
@@ -115,6 +115,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from abc import ABC, abstractmethod
@@ -288,6 +289,15 @@ def backup_root_from(root_env: dict[str, str]) -> Path:
 
 
 BACKUP_ROOT = backup_root_from(_ROOT_ENV)
+# Config in snapshots: the git-ignored files of the repo under CONFIG_ROOT. A service's snapshot carries those under
+# services/<service>/; the rest (root .env, kubernetes/.env, ...) goes in <BACKUP_ROOT>/_host/<ts>/. Unencrypted for
+# now (decided 2026-12-09): archives are mode 600 in 700 folders. The host fixes' saved originals
+# (/var/lib/homeserver-host/original) are left out on purpose: they're lost only with the OS, and a fresh OS has
+# nothing to revert.
+CONFIG_ROOT = BASE_DIR
+HOST_SNAPSHOT = "_host"
+CONFIG_MAX_BYTES = 5 * 1024 * 1024  # config is small; anything bigger is a stray log or dump, not a setting
+CONFIG_SKIP_SUFFIXES = (".log",)
 # 'subprocess' (default, zero extra deps) or 'python-on-whales' (optional —
 # uv sync --extra docker-sdk) for typed exceptions/structured errors instead
 # of parsed CLI text. Both call the same underlying docker/docker compose CLI
@@ -2227,6 +2237,7 @@ def backup_service(service: str) -> bool:
     ts = time.strftime("%Y%m%d-%H%M%S")
     snap_dir = BACKUP_ROOT / service / ts
     snap_dir.mkdir(parents=True, exist_ok=True)
+    snap_dir.chmod(0o700)  # archives hold secrets (.env, database dumps)
     info(f"Backing up {service} -> {snap_dir}/")
 
     # Timestamp in the filename too (not just the parent dir) so a file keeps
@@ -2247,6 +2258,15 @@ def backup_service(service: str) -> bool:
         else:
             error(f"  failed to back up {service_data_dir}")
             failed.append("service_data")
+
+    # Its git-ignored config (.env, ...): without it the data may be unreadable (Firefly's APP_KEY).
+    config = service_config_files(service)
+    if config:
+        fname = f"config_{ts}.tar.gz"
+        if write_config_archive(config, snap_dir, fname):
+            success(f"  config ({', '.join(str(p) for p in config)}) -> {snap_dir}/{fname}")
+        else:
+            failed.append("config")
 
     # The app's own database(s) on its shared server, as logical dumps.
     if has_shared_db and not dump_shared_db(service, snap_dir, ts):
@@ -2282,6 +2302,185 @@ def do_snapshots(service: str) -> None:
         size_bytes = sum(f.stat().st_size for f in snap.rglob("*") if f.is_file())
         size_mb = size_bytes / (1024 * 1024)
         print(f"  {snap.name}  ({size_mb:.1f} MB)")
+
+
+# ── Config in snapshots ──────────────────────────────────────────────
+
+CONFIG_ARCHIVE_PREFIX = "config_"
+
+
+def config_files() -> list[Path]:
+    """The repo's git-ignored files, relative to CONFIG_ROOT: .env secrets and the like. Folders git ignores
+    whole (.venv, research/, caches) are not config and stay out, as do logs and anything over CONFIG_MAX_BYTES.
+    Without git (or outside a clone) falls back to the root .env and every services/*/.env."""
+    try:
+        listed = archive_ignored_paths() if (CONFIG_ROOT / ".git").exists() else None
+    except OSError as exc:
+        warn(f"git failed ({exc}): config backup falls back to the .env files")
+        listed = None
+    if listed is None:
+        listed = [str(p.relative_to(CONFIG_ROOT)) for p in [CONFIG_ROOT / ".env", *CONFIG_ROOT.glob("services/*/.env")]]
+    out = []
+    for rel in listed:
+        path = CONFIG_ROOT / rel
+        if not path.is_file() or path.is_symlink() or path.name.endswith(CONFIG_SKIP_SUFFIXES):
+            continue
+        if path.stat().st_size > CONFIG_MAX_BYTES:
+            warn(f"{rel} is over {CONFIG_MAX_BYTES // (1024 * 1024)} MB: not config, left out of the snapshot")
+            continue
+        out.append(Path(rel))
+    return sorted(out)
+
+
+def service_config_files(service: str) -> list[Path]:
+    return [p for p in config_files() if p.parts[:2] == ("services", service)]
+
+
+def host_config_files() -> list[Path]:
+    return [p for p in config_files() if p.parts[:1] != ("services",)]
+
+
+def _write_tar(entries: list[tuple[Path, str]], dest: Path) -> bool:
+    """Tar (source file, name in the archive) pairs into dest, mode 600. Written as <dest>.part, read back and
+    checked, then renamed, like the volume archives: a file under its real name is always complete."""
+    part = dest.with_name(f"{dest.name}.part")
+    try:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh, tarfile.open(fileobj=fh, mode="w:gz") as tar:
+            for src, name in entries:
+                tar.add(src, arcname=name, recursive=False)
+        with tarfile.open(part) as tar:
+            names = sorted(m.name for m in tar.getmembers())
+        if names != sorted(name for _, name in entries):
+            raise tarfile.TarError(f"archive holds {names}")
+        part.chmod(0o600)
+        part.rename(dest)
+        return True
+    except (OSError, tarfile.TarError) as exc:
+        part.unlink(missing_ok=True)
+        error(f"  failed to write {dest.name}: {exc}")
+        return False
+
+
+def write_config_archive(files: list[Path], dest_dir: Path, archive_name: str) -> bool:
+    """Tar config files (relative to CONFIG_ROOT, kept as their archive names) into dest_dir/archive_name."""
+    return _write_tar([(CONFIG_ROOT / p, str(p)) for p in files], dest_dir / archive_name)
+
+
+def _contents_digest(pairs: list[tuple[str, bytes]]) -> str:
+    h = hashlib.sha256()
+    for name, data in sorted(pairs):
+        h.update(f"{name}\0{hashlib.sha256(data).hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
+def _snapshot_digest(snap: Path) -> str | None:
+    pairs: list[tuple[str, bytes]] = []
+    try:
+        for archive in sorted(snap.glob("*.tar.gz")):
+            with tarfile.open(archive) as tar:
+                for m in tar.getmembers():
+                    if m.isfile():
+                        pairs.append((m.name, tar.extractfile(m).read()))
+    except (OSError, tarfile.TarError):
+        return None  # unreadable: never "unchanged", so a fresh snapshot is written
+    return _contents_digest(pairs)
+
+
+def backup_host_config() -> bool:
+    """Snapshot the config no service owns (root .env, ...) into <BACKUP_ROOT>/_host/<ts>/. Writes nothing when it
+    matches the newest snapshot, so routine backups don't push older, different copies out of BACKUP_RETENTION.
+    False when the archive failed."""
+    files = host_config_files()
+    if not files:
+        return True
+
+    pairs = [(str(p), (CONFIG_ROOT / p).read_bytes()) for p in files]
+    snaps = list_snapshots(HOST_SNAPSHOT)
+    if snaps and _snapshot_digest(snaps[-1]) == _contents_digest(pairs):
+        info(f"Host config unchanged since {BACKUP_ROOT / HOST_SNAPSHOT / snaps[-1].name}/: no new snapshot")
+        return True
+
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    snap_dir = BACKUP_ROOT / HOST_SNAPSHOT / ts
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap_dir.chmod(0o700)
+    info(f"Backing up host config -> {snap_dir}/")
+    if write_config_archive(files, snap_dir, f"config_{ts}.tar.gz"):
+        success(f"  {', '.join(str(p) for p in files)}")
+    else:
+        aside = snap_dir.with_name(f"failed-{ts}")
+        snap_dir.rename(aside)
+        error(f"  host config snapshot incomplete: kept as {aside}/, no older one pruned")
+        return False
+    prune_snapshots(HOST_SNAPSHOT)
+    return True
+
+
+def restore_config_archive(archive: Path, overwrite: bool) -> bool:
+    """Write a config archive's files back under CONFIG_ROOT. A missing file is written; one that matches is left
+    alone; one that differs is kept (with a note) unless overwrite, which replaces it and keeps the old copy as
+    <name>.pre-restore-<ts>. An archive with anything but plain files inside the repo is refused whole."""
+    root = CONFIG_ROOT.resolve()
+    try:
+        with tarfile.open(archive) as tar:
+            items: list[tuple[str, Path, bytes]] = []
+            for m in tar.getmembers():
+                target = (root / m.name).resolve()
+                if not m.isfile() or Path(m.name).is_absolute() or root not in target.parents:
+                    error(f"  {archive.name}: refusing {m.name!r} (not a plain file inside the repo): nothing restored from it")
+                    return False
+                items.append((m.name, target, tar.extractfile(m).read()))
+    except (OSError, tarfile.TarError) as exc:
+        error(f"  couldn't read {archive}: {exc}")
+        return False
+
+    stamp: str | None = None
+    kept: list[str] = []
+    for name, target, data in items:
+        if target.is_file() and target.read_bytes() == data:
+            continue
+        if target.exists():
+            if not overwrite:
+                kept.append(name)
+                continue
+            stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+            old = target.with_name(f"{target.name}.pre-restore-{stamp}")
+            shutil.copy2(target, old)
+            old.chmod(0o600)
+            info(f"  {name}: current copy kept as {old.name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(f"{target.name}.restore-part")
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        part.replace(target)
+        success(f"  restored {name}")
+    if kept:
+        warn(f"  kept the current {', '.join(kept)}: differs from the snapshot's copy")
+        warn("  (to take the snapshot's copy, run the restore again with --with-config; the current one is kept as <name>.pre-restore-<ts>)")
+    return True
+
+
+def do_restore_host_config(snapshot: str | None, overwrite: bool) -> int:
+    """`restore-host-config [--snapshot <ts>] [--with-config]`: put the root .env (and other non-service config)
+    back from <BACKUP_ROOT>/_host/."""
+    if snapshot:
+        snap = BACKUP_ROOT / HOST_SNAPSHOT / snapshot
+        if not snap.is_dir():
+            error(f"Host config snapshot '{snapshot}' not found in {BACKUP_ROOT / HOST_SNAPSHOT}/")
+            return 1
+    else:
+        snaps = list_snapshots(HOST_SNAPSHOT)
+        if not snaps:
+            error(f"No host config snapshot in {BACKUP_ROOT / HOST_SNAPSHOT}/ (any 'backup' run writes one)")
+            return 1
+        snap = snaps[-1]
+    info(f"Restoring host config from {snap}/...")
+    config = next(snap.glob("config_*.tar.gz"), None)  # at most one per snapshot
+    if config and not restore_config_archive(config, overwrite=overwrite):
+        return 1
+    return 0
 
 
 # ── Actions ──────────────────────────────────────────────────────────
@@ -2736,7 +2935,9 @@ def do_backup(service: str, env: str, profile: str | None) -> bool:
     return ok
 
 
-def do_restore(service: str, env: str, profile: str | None, snapshot: str | None = None) -> bool:
+def do_restore(service: str, env: str, profile: str | None, snapshot: str | None = None, with_config: bool = False) -> bool:
+    """Put a snapshot back. Config files (.env, ...) are written only where missing, unless with_config:
+    then a file that differs is replaced and kept as <name>.pre-restore-<ts>."""
     d = SERVICES_DIR / service
     if not d.is_dir():
         error(f"Service '{service}' not found")
@@ -2771,6 +2972,8 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
     # would otherwise restore into volumes named "<vol>_<ts>".
     ts_suffix_re = re.compile(r"_\d{8}-\d{6}$")
     for f in sorted(backup_dir.glob("*.tar.gz")):
+        if f.name.startswith(CONFIG_ARCHIVE_PREFIX):
+            continue  # files in the repo, not a volume: restored below
         base = f.name[: -len(".tar.gz")]
         # Newer snapshots suffix the filename with the timestamp too (e.g.
         # 'service_data_20260730-071152.tar.gz') — strip it to recover the
@@ -2792,6 +2995,12 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             else:
                 error(f"  failed to restore volume {base}")
                 ok = False
+
+    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
+    # pre-upgrade-...) no longer matches the timestamp in the file name.
+    config = next(backup_dir.glob("config_*.tar.gz"), None)
+    if config and not restore_config_archive(config, overwrite=with_config):
+        ok = False
 
     if any(backup_dir.glob(f"{service}_shareddb_*")):
         if shared_db_ready(service, env, provision=False):
@@ -3592,6 +3801,7 @@ def show_help() -> None:
     print("    python homeserver.py list up | list down                        list only running / only stopped services")
     print("    python homeserver.py status (or ps)                             list every service + every group (tier by tier, marking which are running)")
     print("    python homeserver.py fix-network [--yes]                        recreate any running container detached from the 'homeserver' network")
+    print("    python homeserver.py restore-host-config [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
     print()
     print(f"  {BOLD}Environments:{RESET}")
     print("    dev    ports on all interfaces (direct access)")
@@ -3660,6 +3870,7 @@ def show_help() -> None:
     print("    python homeserver.py dev snapshots mealie            list available snapshots for a service")
     print("    python homeserver.py dev restore mealie              restore the latest snapshot")
     print("    python homeserver.py dev restore mealie --snapshot 20260710-160628")
+    print("    python homeserver.py dev restore firefly --with-config    also replace a changed .env (old one kept as .env.pre-restore-<ts>)")
     print("                                                         restore a specific snapshot")
     print("    python homeserver.py dev dump forgejo                logical pg_dump -> service_data/db_dump/forgejo/<ts>/")
     print("    python homeserver.py dev migrate forgejo             migrate forgejo-db to postgres-alpine using the latest dump")
@@ -3835,6 +4046,10 @@ def main() -> int:
     if argv and argv[0] == "fix-network":
         return do_fix_network(assume_yes="--yes" in argv or "-y" in argv)
 
+    if argv and argv[0] == "restore-host-config":
+        snap_arg = argv[argv.index("--snapshot") + 1] if "--snapshot" in argv[:-1] else None
+        return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv)
+
     if len(argv) < 3:
         show_help()
         return 1
@@ -3872,6 +4087,7 @@ def main() -> int:
     used_group_or_bundle = False
     snapshot: str | None = None
     image_flag: str | None = None
+    with_config = False
     run_all = run_core = run_monitoring = run_daily = run_browser = run_office = run_automation_ai = run_extra = run_min = run_running = False
 
     i = 0
@@ -3902,6 +4118,8 @@ def main() -> int:
                 error("--snapshot requires a timestamp (e.g. --snapshot 20260710-160628)")
                 return 1
             snapshot = rest[i]
+        elif tok == "--with-config":
+            with_config = True
         elif tok == "--image":
             i += 1
             if i >= len(rest):
@@ -3976,6 +4194,10 @@ def main() -> int:
         if action not in ("up", "-u") or services_to_run != ["immich"] or run_all or run_core or run_monitoring or run_daily or run_browser or run_office or run_automation_ai or run_extra or run_min or run_running:
             error("--no-ml is only valid with 'up immich' on its own (excludes immich-ml)")
             return 1
+
+    if with_config and action != "restore":
+        error("--with-config is only valid with the restore action (restore-host-config takes it too)")
+        return 1
 
     if fresh and action not in ("up", "-u"):
         error("--fresh is only valid with the up action")
@@ -4423,6 +4645,10 @@ def main() -> int:
             if used_group_or_bundle and not confirm_expansion(services_to_run, assume_yes):
                 return 1
             run_list(do_backup, services_to_run, env, profile, "Services")
+        # The root .env (and other config outside services/) belongs to no service: snapshot it on every backup run
+        # (the nightly timer included). An unchanged copy writes nothing.
+        if not backup_host_config():
+            RUN_FAILED.append(HOST_SNAPSHOT)
         # Backing up a stopped app starts its shared server to dump its
         # database; stop it again if nothing running needs it.
         release_shared_dbs(env)
@@ -4437,60 +4663,60 @@ def main() -> int:
             header("Restoring all services from service_data/backup/...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "All services")
+            run_list(do_restore, services, env, profile, "All services", with_config=with_config)
         elif run_core:
             services = SERVICES_MIN + SERVICES_CORE + services_to_run
             header("Restoring core services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Core services")
+            run_list(do_restore, services, env, profile, "Core services", with_config=with_config)
         elif run_monitoring:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + services_to_run
             header("Restoring monitoring services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Monitoring services")
+            run_list(do_restore, services, env, profile, "Monitoring services", with_config=with_config)
         elif run_daily:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + services_to_run
             header("Restoring daily services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Daily services")
+            run_list(do_restore, services, env, profile, "Daily services", with_config=with_config)
         elif run_browser:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + services_to_run
             header("Restoring browser services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Browser services")
+            run_list(do_restore, services, env, profile, "Browser services", with_config=with_config)
         elif run_office:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + SERVICES_OFFICE + services_to_run
             header("Restoring office services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Office services")
+            run_list(do_restore, services, env, profile, "Office services", with_config=with_config)
         elif run_automation_ai:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + SERVICES_OFFICE + SERVICES_AUTOMATION_AI + services_to_run
             header("Restoring automation-ai services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Automation-AI services")
+            run_list(do_restore, services, env, profile, "Automation-AI services", with_config=with_config)
         elif run_extra:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + SERVICES_OFFICE + SERVICES_AUTOMATION_AI + SERVICES_EXTRA + services_to_run
             header("Restoring extra services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Extra services")
+            run_list(do_restore, services, env, profile, "Extra services", with_config=with_config)
         elif run_min:
             services = SERVICES_MIN + services_to_run
             header("Restoring min services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Min services")
+            run_list(do_restore, services, env, profile, "Min services", with_config=with_config)
         else:
             header("Restoring services...")
             if used_group_or_bundle and not confirm_expansion(services_to_run, assume_yes):
                 return 1
-            run_list(do_restore, services_to_run, env, profile, "Services", snapshot=snapshot)
+            run_list(do_restore, services_to_run, env, profile, "Services", snapshot=snapshot, with_config=with_config)
         release_shared_dbs(env)
 
     elif action == "reset":

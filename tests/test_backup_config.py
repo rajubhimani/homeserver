@@ -1,0 +1,295 @@
+"""Snapshots carry the config a fresh clone can't recreate: every git-ignored file. A service's snapshot holds
+the files under services/<service>/ (its .env: Firefly's APP_KEY decrypts its database, so data without it is
+lost); a separate _host snapshot holds the rest (root .env). Restore puts config back only where it is missing unless --with-config is given, and then keeps
+the replaced file as <name>.pre-restore-<ts>. Unencrypted by decision (2026-12-09): archives are mode 600."""
+
+from __future__ import annotations
+
+import shutil
+import stat
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+import homeserver as hs
+
+STAMPS = [f"20260101-00000{i}" for i in range(10)]
+
+
+def daily():
+    return next(s for s in hs.SERVICES_DAILY if not hs.shared_db_creds(s))
+
+
+def clock(monkeypatch):
+    it = iter(STAMPS)
+    monkeypatch.setattr(hs.time, "strftime", lambda fmt: next(it))
+
+
+@pytest.fixture
+def repo(fake, monkeypatch, tmp_path):
+    """A stand-in repo for the config files, and git's answer for it: everything written through put() counts
+    as git-ignored, plus a wholly ignored folder that must never ride along."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".git").mkdir()  # a clone: config_files asks git (faked below), not the no-git fallback
+    ignored: list[str] = ["research"]
+    (root / "research").mkdir()
+    (root / "research" / "notes.md").write_text("big notes")
+    monkeypatch.setattr(hs, "CONFIG_ROOT", root)
+    monkeypatch.setattr(hs, "archive_ignored_paths", lambda: sorted(ignored))
+
+    def put(rel: str, text: str) -> Path:
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        if rel not in ignored:
+            ignored.append(rel)
+        return p
+
+    return put
+
+
+def seed(fake, svc):
+    fake.volumes.add(f"{svc}_data")
+    fake.running.add(svc)
+
+
+def members(archive: Path) -> dict[str, str]:
+    with tarfile.open(archive) as t:
+        return {m.name: t.extractfile(m).read().decode() for m in t.getmembers() if m.isfile()}
+
+
+def config_archive(snap: Path) -> Path:
+    found = list(snap.glob("config_*.tar.gz"))
+    assert len(found) == 1, f"one config archive expected in {snap}, found {found}"
+    return found[0]
+
+
+# ── per-service snapshot ──
+
+
+def test_snapshot_holds_the_services_ignored_files_and_nothing_else(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    repo(f"services/{svc}/sync.env", "TOKEN=t")
+    repo(".env", "DOMAIN=example.org")
+    repo("services/other-svc/.env", "X=1")
+    assert cli("prod", "backup", svc) == 0
+    snap = hs.list_snapshots(svc)[-1]
+    archive = config_archive(snap)
+    assert archive.name == f"config_{snap.name}.tar.gz", "timestamp in the name, like the other archives"
+    assert members(archive) == {f"services/{svc}/.env": "APP_KEY=one", f"services/{svc}/sync.env": "TOKEN=t"}
+
+
+def test_config_archive_and_snapshot_folder_are_private(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    assert cli("prod", "backup", svc) == 0
+    snap = hs.list_snapshots(svc)[-1]
+    assert stat.S_IMODE(config_archive(snap).stat().st_mode) == 0o600
+    assert stat.S_IMODE(snap.stat().st_mode) == 0o700
+
+
+def test_no_config_archive_when_the_service_has_no_ignored_files(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    assert cli("prod", "backup", svc) == 0
+    assert not list(hs.list_snapshots(svc)[-1].glob("config_*"))
+
+
+def test_a_folder_git_ignores_whole_is_not_config(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    cache = hs.CONFIG_ROOT / "services" / svc / "cache"
+    cache.mkdir()
+    (cache / "blob.bin").write_text("x" * 100)
+    monkeypatch.setattr(hs, "archive_ignored_paths", lambda: [f"services/{svc}/.env", f"services/{svc}/cache"])
+    assert cli("prod", "backup", svc) == 0
+    assert list(members(config_archive(hs.list_snapshots(svc)[-1]))) == [f"services/{svc}/.env"]
+
+
+def test_a_failed_config_archive_fails_the_snapshot(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    monkeypatch.setattr(hs, "write_config_archive", lambda files, dest_dir, archive_name: False)
+    assert cli("prod", "backup", svc) == 1
+    assert not hs.list_snapshots(svc)
+    assert (hs.BACKUP_ROOT / svc / f"failed-{STAMPS[0]}").is_dir()
+
+
+def test_config_alone_does_not_make_a_snapshot(fake, cli, repo, monkeypatch):
+    # A service that never ran has no data to pair the .env with; 'down' must not pile up config-only snapshots.
+    svc = daily()
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    hs.backup_service(svc)
+    assert not hs.list_snapshots(svc)
+
+
+# ── per-service restore ──
+
+
+def backed_up(fake, cli, repo, monkeypatch, text="APP_KEY=one"):
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    env = repo(f"services/{svc}/.env", text)
+    assert cli("prod", "backup", svc) == 0
+    return svc, env
+
+
+def test_restore_puts_back_a_missing_config_file(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.unlink()
+    assert cli("prod", "restore", svc) == 0
+    assert env.read_text() == "APP_KEY=one"
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+
+
+def test_restore_keeps_a_config_file_that_changed_since(fake, cli, repo, monkeypatch, capsys):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.write_text("APP_KEY=two")
+    assert cli("prod", "restore", svc) == 0
+    assert env.read_text() == "APP_KEY=two", "an existing .env is never overwritten without --with-config"
+    assert "--with-config" in capsys.readouterr().out, "and the user is told how to take the snapshot's copy"
+
+
+def test_restore_with_config_overwrites_and_keeps_the_replaced_file(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.write_text("APP_KEY=two")
+    assert cli("prod", "restore", svc, "--with-config") == 0
+    assert env.read_text() == "APP_KEY=one"
+    kept = list(env.parent.glob(".env.pre-restore-*"))
+    assert len(kept) == 1 and kept[0].read_text() == "APP_KEY=two"
+
+
+def test_restore_with_config_leaves_an_identical_file_alone(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    assert cli("prod", "restore", svc, "--with-config") == 0
+    assert not list(env.parent.glob(".env.pre-restore-*")), "nothing replaced, nothing to keep"
+
+
+def test_with_config_is_only_for_restore(fake, cli, repo, monkeypatch):
+    assert cli("prod", "backup", daily(), "--with-config") == 1
+
+
+def test_restore_refuses_an_archive_path_outside_the_repo(fake, cli, repo, monkeypatch, tmp_path):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    archive = config_archive(hs.list_snapshots(svc)[-1])
+    evil = tmp_path / "evil.txt"
+    evil.write_text("pwned")
+    with tarfile.open(archive, "w:gz") as t:
+        t.add(evil, arcname="../outside.txt")
+    assert cli("prod", "restore", svc) == 1
+    assert not (hs.CONFIG_ROOT.parent / "outside.txt").exists()
+
+
+def test_snapshots_from_before_config_archives_still_restore(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    config_archive(hs.list_snapshots(svc)[-1]).unlink()
+    env.unlink()
+    assert cli("prod", "restore", svc) == 0
+    assert not env.exists()
+
+
+# ── host snapshot (_host) ──
+
+
+def test_backup_also_snapshots_the_root_env(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    repo(".env", "DOMAIN=example.org")
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    assert cli("prod", "backup", svc) == 0
+    snap = hs.list_snapshots(hs.HOST_SNAPSHOT)[-1]
+    assert members(config_archive(snap)) == {".env": "DOMAIN=example.org"}, "service files stay in their own snapshot"
+    assert stat.S_IMODE(snap.stat().st_mode) == 0o700
+
+
+def test_unchanged_host_config_writes_no_new_snapshot(fake, cli, repo, monkeypatch):
+    # Every 'backup' runs this; identical copies would push the older, different ones out of retention.
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    env = repo(".env", "DOMAIN=example.org")
+    assert cli("prod", "backup", svc) == 0
+    assert cli("prod", "backup", svc) == 0
+    assert len(hs.list_snapshots(hs.HOST_SNAPSHOT)) == 1
+    env.write_text("DOMAIN=example.net")
+    assert cli("prod", "backup", svc) == 0
+    assert len(hs.list_snapshots(hs.HOST_SNAPSHOT)) == 2
+
+
+def test_host_snapshots_follow_backup_retention(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    monkeypatch.setattr(hs, "BACKUP_RETENTION", 2)
+    env = repo(".env", "v0")
+    for i in range(1, 4):
+        env.write_text(f"v{i}")
+        assert cli("prod", "backup", svc) == 0
+    assert len(hs.list_snapshots(hs.HOST_SNAPSHOT)) == 2
+
+
+def test_a_failed_host_snapshot_fails_the_run(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    repo(".env", "DOMAIN=example.org")
+    monkeypatch.setattr(hs, "write_config_archive", lambda files, dest_dir, archive_name: False)
+    assert cli("prod", "backup", svc) == 1
+
+
+def test_restore_host_config_puts_back_a_missing_root_env(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    env = repo(".env", "DOMAIN=example.org")
+    assert cli("prod", "backup", svc) == 0
+    env.unlink()
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config"])
+    assert hs.main() == 0
+    assert env.read_text() == "DOMAIN=example.org"
+
+
+def test_restore_host_config_with_config_overwrites(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    env = repo(".env", "DOMAIN=example.org")
+    assert cli("prod", "backup", svc) == 0
+    env.write_text("DOMAIN=yourdomain.com")
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--with-config"])
+    assert hs.main() == 0
+    assert env.read_text() == "DOMAIN=example.org"
+
+
+def test_restore_host_config_without_a_snapshot_fails(fake, cli, repo, monkeypatch):
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config"])
+    assert hs.main() == 1
+
+
+# ── which files count as config (real git) ──
+
+
+def test_config_files_are_the_ignored_files_not_folders(tmp_path, monkeypatch):
+    if not shutil.which("git"):
+        pytest.skip("git not installed")
+    root = tmp_path / "r"
+    (root / "services" / "a" / "cache").mkdir(parents=True)
+    (root / ".gitignore").write_text(".env\n*.log\nservices/a/cache/\n")
+    (root / ".env").write_text("x")
+    (root / "services" / "a" / ".env").write_text("y")
+    (root / "services" / "a" / "cache" / "big").write_text("z")
+    (root / "services" / "a" / "compose.yml").write_text("tracked")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", ".gitignore", "services/a/compose.yml"], check=True)
+    monkeypatch.setattr(hs, "BASE_DIR", root)
+    monkeypatch.setattr(hs, "CONFIG_ROOT", root)
+    assert hs.config_files() == [Path(".env"), Path("services/a/.env")]
