@@ -2307,6 +2307,23 @@ def do_snapshots(service: str) -> None:
 # ── Config in snapshots ──────────────────────────────────────────────
 
 CONFIG_ARCHIVE_PREFIX = "config_"
+ARCHIVE_TS_SUFFIX = re.compile(r"_\d{8}-\d{6}$")
+
+
+def volume_archives(snap: Path) -> list[tuple[str, Path]]:
+    """(volume name, archive) for each named-volume archive in a snapshot folder. The one place that tells a
+    volume archive from the others: service_data_<ts> (the data folder) and config_<ts> (repo files) are not
+    volumes. Two copies of this rule drifted once: up's restore_lost_state turned config_<ts>.tar.gz into a
+    volume named "config" (2026-12-10). Names end in _<YYYYMMDD-HHMMSS>, stripped from the file name, never
+    taken from the folder's name (a renamed reset-backup-<ts> folder would restore into "<vol>_<ts>"); older
+    snapshots have no suffix, and both forms work."""
+    out = []
+    for f in sorted(snap.glob("*.tar.gz")):
+        base = ARCHIVE_TS_SUFFIX.sub("", f.name[: -len(".tar.gz")])
+        if base == "service_data" or f.name.startswith(CONFIG_ARCHIVE_PREFIX):
+            continue
+        out.append((base, f))
+    return out
 
 
 def config_files() -> list[Path]:
@@ -2655,10 +2672,8 @@ def restore_lost_state(service: str) -> None:
     if not snaps:
         return
     latest = snaps[-1]
-    ts_suffix = re.compile(r"_\d{8}-\d{6}$")
-    for f in sorted(latest.glob("*.tar.gz")):
-        base = ts_suffix.sub("", f.name[: -len(".tar.gz")])
-        if base == "service_data" or BACKEND.volume_exists(base):
+    for base, f in volume_archives(latest):
+        if BACKEND.volume_exists(base):
             continue
         info(f"{service}: volume {base} is missing but snapshot {latest.name} holds it — restoring it before starting (pass --fresh to start blank instead)...")
         BACKEND.volume_create(base)
@@ -2966,35 +2981,23 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
 
     info(f"Restoring {service} from snapshot {backup_dir.name}...")
     ok = True
-    # Archive names end in _<YYYYMMDD-HHMMSS> (the moment they were taken).
-    # Strip that from the file name itself, not "_<folder name>": a snapshot
-    # folder renamed to keep it out of pruning (e.g. pre-fresh-install-<ts>)
-    # would otherwise restore into volumes named "<vol>_<ts>".
-    ts_suffix_re = re.compile(r"_\d{8}-\d{6}$")
-    for f in sorted(backup_dir.glob("*.tar.gz")):
-        if f.name.startswith(CONFIG_ARCHIVE_PREFIX):
-            continue  # files in the repo, not a volume: restored below
-        base = f.name[: -len(".tar.gz")]
-        # Newer snapshots suffix the filename with the timestamp too (e.g.
-        # 'service_data_20260730-071152.tar.gz') — strip it to recover the
-        # plain name. Older snapshots (pre-dating this) have no suffix, so
-        # this is a no-op for them — both forms restore correctly.
-        base = ts_suffix_re.sub("", base)
-        if base == "service_data":
-            service_data_dir = data_root_for(service)
-            if BACKEND.untar_into_dir(f, service_data_dir):
-                success(f"  restored service_data for {service}")
-            else:
-                error(f"  failed to restore service_data for {service}")
-                ok = False
+    # The data folder: service_data_<ts>.tar.gz, or service_data.tar.gz in snapshots from before the suffix.
+    data_archive = next((f for f in sorted(backup_dir.glob("service_data*.tar.gz"))
+                         if ARCHIVE_TS_SUFFIX.sub("", f.name[: -len(".tar.gz")]) == "service_data"), None)
+    if data_archive:
+        if BACKEND.untar_into_dir(data_archive, data_root_for(service)):
+            success(f"  restored service_data for {service}")
         else:
-            if not BACKEND.volume_exists(base):
-                BACKEND.volume_create(base)
-            if BACKEND.untar_into_volume(base, f):
-                success(f"  restored volume {base}")
-            else:
-                error(f"  failed to restore volume {base}")
-                ok = False
+            error(f"  failed to restore service_data for {service}")
+            ok = False
+    for base, f in volume_archives(backup_dir):
+        if not BACKEND.volume_exists(base):
+            BACKEND.volume_create(base)
+        if BACKEND.untar_into_volume(base, f):
+            success(f"  restored volume {base}")
+        else:
+            error(f"  failed to restore volume {base}")
+            ok = False
 
     # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
     # pre-upgrade-...) no longer matches the timestamp in the file name.

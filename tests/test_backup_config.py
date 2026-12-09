@@ -293,3 +293,26 @@ def test_config_files_are_the_ignored_files_not_folders(tmp_path, monkeypatch):
     monkeypatch.setattr(hs, "BASE_DIR", root)
     monkeypatch.setattr(hs, "CONFIG_ROOT", root)
     assert hs.config_files() == [Path(".env"), Path("services/a/.env")]
+
+
+# ── a config archive is never a volume ──
+
+
+def test_backup_and_up_never_turn_a_config_archive_into_a_volume(fake, cli, repo, monkeypatch):
+    # 'backup' is down + snapshot + up, and up's restore_lost_state restores every volume the newest snapshot holds
+    # that Docker lacks. It read config_<ts>.tar.gz as a missing volume "config", created it and unpacked the .env
+    # into it (found on the live Firefly, 2026-12-10).
+    svc = daily()
+    seed(fake, svc)
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    assert cli("prod", "backup", svc) == 0
+    assert cli("prod", "up", svc) == 0
+    assert fake.volumes == {f"{svc}_data"}
+
+
+def test_volume_archives_skip_data_folder_and_config(tmp_path):
+    for name in ("app_db_20260101-000000.tar.gz", "app_cache.tar.gz", "service_data_20260101-000000.tar.gz",
+                 "config_20260101-000000.tar.gz", "app_shareddb_x.sql.gz"):
+        (tmp_path / name).write_bytes(b"x")
+    assert [(v, f.name) for v, f in hs.volume_archives(tmp_path)] == [
+        ("app_cache", "app_cache.tar.gz"), ("app_db", "app_db_20260101-000000.tar.gz")]
