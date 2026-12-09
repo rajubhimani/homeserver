@@ -15,14 +15,13 @@ cp services/firefly/.env.example services/firefly/.env
 # APP_KEY: openssl rand -hex 16  (exactly 32 chars)
 # STATIC_CRON_TOKEN: openssl rand -hex 16  (exactly 32 chars)
 # set POSTGRES_PASSWORD and SITE_OWNER
-mkdir -p service_data/data/firefly/storage/{framework/{cache/data,sessions,views},logs,app/public,upload}
 uv run homeserver.py dev up firefly
 # One-time only — see "OAuth keys" below before ever re-running this
 docker exec -it firefly php artisan passport:install --force   # Docker
 podman exec -it firefly php artisan passport:install --force   # Podman
-# Keys are created as root — make them readable by www-data (PHP process)
-chmod 644 service_data/data/firefly/storage/oauth-private.key service_data/data/firefly/storage/oauth-public.key
 ```
+
+No manual `mkdir`/`chmod` needed: `firefly-permissions` creates the whole `storage/` tree and hands it to www-data (33), and `firefly` runs as www-data itself (no `user: "0:0"`), so everything it creates, oauth keys included, is writable by PHP-FPM. Running it as root used to leave `storage/logs` and `storage/framework/*` root-owned on a fresh start, and every page returned HTTP 500 (`Permission denied` on `storage/logs/ff3-cli-*.log`).
 
 **OAuth keys — do not re-run `passport:install --force` casually.** Keys are stored in `service_data/data/firefly/storage/` and persist across restarts, so the command above only needs to run once, on the very first start. **Running `--force` again rotates the keys and logs everyone out.**
 

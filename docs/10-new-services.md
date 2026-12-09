@@ -135,8 +135,10 @@ Everything that can differ between deployments lives in the service's `.env`, fo
 **Layout.** Every `.env` and `.env.example` has three labelled sections, so it's clear what each runtime uses (`scripts/env_sections.py` arranges them, and a test keeps them arranged):
 
 1. **Common: Docker Compose and Kubernetes.** Almost everything: endpoints, credentials, versions.
-2. **Docker Compose only.** `DATA_ROOT` (volumes replace it on Kubernetes), plus the few values Kubernetes replaces, e.g. landing's `UPSTREAM_SUFFIX` and `WG_EASY_HOST`, and Beszel's `HUB_URL`.
+2. **Docker Compose only.** `DATA_ROOT` (volumes replace it on Kubernetes; see *DATA_ROOT* below), plus the few values Kubernetes replaces, e.g. landing's `UPSTREAM_SUFFIX` and `WG_EASY_HOST`, and Beszel's `HUB_URL`.
 3. **Kubernetes.** Comments only: what `kubernetes/generate.py` sets instead (from `kubernetes/overrides/<svc>.yaml` `env:`).
+
+**DATA_ROOT.** Leave it at the `.env.example` default (`../../service_data/data/<svc>`) or unset, and `homeserver.py` uses the automatic `service_data/data/<svc>/` in this repo. Set it to anywhere else (absolute, `~/...`, or relative to `services/<svc>/`) and that path is used instead, by compose and by `backup`/`restore`/`reset`/the mount check alike (`data_root_for()` in `homeserver.py`). Either way `up` creates it as your user before Docker would create it root-owned. Snapshots still go to this repo's `service_data/backup/`.
 
 **Permissions:** `.env` files hold passwords, so keep them mode 600 (`chmod 600 .env kubernetes/.env services/*/.env`); a test checks it.
 

@@ -42,7 +42,8 @@ def test_reset_snapshots_before_wiping_then_starts_blank(fake, cli):
     ts = snap.name.removeprefix("reset-backup-")
     assert f"{svc}_data_{ts}.tar.gz" in names and f"service_data_{ts}.tar.gz" in names
     assert f"{svc}_data" not in fake.volumes
-    assert not (hs.SERVICE_DATA_ROOT / svc).exists()
+    # Wiped; 'up' then recreates DATA_ROOT empty, as the host user, before compose.
+    assert not (hs.SERVICE_DATA_ROOT / svc / "keep.txt").exists()
     assert svc in fake.running, "reset must leave the service running, blank"
     assert not [e for e in fake.events if e[0].startswith("untar")], "start must be fresh, not auto-restored"
 

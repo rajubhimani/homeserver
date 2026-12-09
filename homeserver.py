@@ -156,6 +156,25 @@ def load_env_file(path: Path) -> dict[str, str]:
     return result
 
 
+def data_root_for(service: str) -> Path:
+    """Where a service's DATA_ROOT lives on the host. DATA_ROOT from
+    services/<service>/.env wins when it names a custom place (absolute, ~,
+    or relative to the service's folder); otherwise, or when it points at the
+    default spot anyway (the .env.example value ../../service_data/data/<svc>),
+    the automatic SERVICE_DATA_ROOT/<service>. Every caller (compose's
+    DATA_ROOT, backup, restore, reset, mount check) goes through this, so a
+    custom path is backed up and restored from where the data really is."""
+    val = load_env_file(SERVICES_DIR / service / ".env").get("DATA_ROOT", "").strip()
+    if val:
+        p = Path(os.path.expanduser(val))
+        if not p.is_absolute():
+            p = SERVICES_DIR / service / p
+        p = Path(os.path.normpath(p))
+        if p != BASE_DIR / "service_data" / "data" / service:
+            return p
+    return SERVICE_DATA_ROOT / service
+
+
 def load_services_json(path: Path) -> dict:
     """services.json is the single source of truth for both tier membership
     (this file) and landing-page grouping (services/landing/index.html,
@@ -1383,7 +1402,7 @@ def compose_files_all(service: str) -> list[Path]:
 
 def compose_env(service: str) -> dict[str, str]:
     env = dict(os.environ)
-    env["DATA_ROOT"] = str(SERVICE_DATA_ROOT / service)
+    env["DATA_ROOT"] = str(data_root_for(service))
     env["DOMAIN"] = DOMAIN
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
@@ -2106,7 +2125,7 @@ def backup_service(service: str) -> None:
     """Tar every named volume + the service's data dir into a new timestamped
     snapshot, then prune old snapshots beyond BACKUP_RETENTION."""
     vols = BACKEND.volumes_for_project(service)
-    service_data_dir = SERVICE_DATA_ROOT / service
+    service_data_dir = data_root_for(service)
     has_shared_db = bool(shared_db_creds(service)) and shared_db_exists(service)
     ext = shared_db_external(service)
     if ext:
@@ -2273,7 +2292,7 @@ def check_data_mounts(service: str) -> bool:
     if not mountpoints:
         return True
     svc_dir = SERVICES_DIR / service
-    paths = [SERVICE_DATA_ROOT / service]
+    paths = [data_root_for(service)]
     for key, val in load_env_file(svc_dir / ".env").items():
         if key != "DATA_ROOT" and val.startswith(("/", "./", "../")):
             paths.append(svc_dir / val)
@@ -2339,7 +2358,7 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
         return False
 
     if not fresh:
-        service_data_dir = SERVICE_DATA_ROOT / service
+        service_data_dir = data_root_for(service)
         # Cheap dir check first — only pay for the docker-volume-ls call when
         # the dir is already missing ('and' short-circuits), so a routine up
         # on an already-live service skips the subprocess call entirely.
@@ -2373,6 +2392,15 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
 
     files = compose_files(service, env)
     cenv = compose_env(service)
+
+    # Create DATA_ROOT as the host user before compose does. Docker creates a
+    # missing bind-mount source as root — on a fresh clone that made
+    # service_data/ and service_data/data/ root-owned, and the next down/reset
+    # then died with PermissionError creating service_data/backup/. Only for
+    # services that actually mount DATA_ROOT: an empty dir would otherwise
+    # look like live data to the auto-restore check above on the next up.
+    if any("DATA_ROOT" in f.read_text() for f in files if f.is_file()):
+        data_root_for(service).mkdir(parents=True, exist_ok=True)
 
     if profile:
         info(f"Starting {service} ({env}) --profile {profile}...")
@@ -2611,7 +2639,7 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
         # this is a no-op for them — both forms restore correctly.
         base = ts_suffix_re.sub("", base)
         if base == "service_data":
-            service_data_dir = SERVICE_DATA_ROOT / service
+            service_data_dir = data_root_for(service)
             if BACKEND.untar_into_dir(f, service_data_dir):
                 success(f"  restored service_data for {service}")
             else:
@@ -2669,7 +2697,7 @@ def do_reset(service: str, env: str, profile: str | None) -> bool:
         return False
 
     vols = BACKEND.volumes_for_project(service)
-    data_dir = SERVICE_DATA_ROOT / service
+    data_dir = data_root_for(service)
     has_db = bool(c) and shared_db_exists(service)
     before = set(list_snapshots(service))
 
@@ -2715,9 +2743,9 @@ def do_reset(service: str, env: str, profile: str | None) -> bool:
             ok = False
     if data_dir.is_dir():
         if BACKEND.remove_dir(data_dir):
-            success(f"  removed service_data/data/{service}/")
+            success(f"  removed {data_dir}/")
         else:
-            error(f"  couldn't remove service_data/data/{service}/")
+            error(f"  couldn't remove {data_dir}/")
             ok = False
     if has_db and drop_shared_db(service):
         success(f"  dropped {service}'s database and login on {c['container']}")
