@@ -109,6 +109,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -2260,11 +2261,14 @@ def backup_service(service: str) -> bool:
             failed.append("service_data")
 
     # Its git-ignored config (.env, ...): without it the data may be unreadable (Firefly's APP_KEY).
+    # A file gone since the last snapshot keeps that snapshot's copy (carried_config).
     config = service_config_files(service)
-    if config:
+    carried = carried_config(service, config)
+    if config or carried:
         fname = f"config_{ts}.tar.gz"
-        if write_config_archive(config, snap_dir, fname):
-            success(f"  config ({', '.join(str(p) for p in config)}) -> {snap_dir}/{fname}")
+        if write_config_archive(config, snap_dir, fname, carried=carried):
+            names = [str(p) for p in config] + [f"{n} (carried)" for n in sorted(carried)]
+            success(f"  config ({', '.join(names)}) -> {snap_dir}/{fname}")
         else:
             failed.append("config")
 
@@ -2357,20 +2361,21 @@ def host_config_files() -> list[Path]:
     return [p for p in config_files() if p.parts[:1] != ("services",)]
 
 
-def _write_tar(entries: list[tuple[Path, str]], dest: Path) -> bool:
-    """Tar (source file, name in the archive) pairs into dest, mode 600. Written as <dest>.part, read back and
+def _write_tar(entries: list[tuple[str, bytes]], dest: Path) -> bool:
+    """Tar (name in the archive, contents) pairs into dest, mode 600. Written as <dest>.part, read back and
     checked, then renamed, like the volume archives: a file under its real name is always complete."""
     part = dest.with_name(f"{dest.name}.part")
     try:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as fh, tarfile.open(fileobj=fh, mode="w:gz") as tar:
-            for src, name in entries:
-                tar.add(src, arcname=name, recursive=False)
+            for name, data in entries:
+                member = tarfile.TarInfo(name)
+                member.size, member.mode, member.mtime = len(data), 0o600, int(time.time())
+                tar.addfile(member, io.BytesIO(data))
         with tarfile.open(part) as tar:
             names = sorted(m.name for m in tar.getmembers())
-        if names != sorted(name for _, name in entries):
+        if names != sorted(name for name, _ in entries):
             raise tarfile.TarError(f"archive holds {names}")
-        part.chmod(0o600)
         part.rename(dest)
         return True
     except (OSError, tarfile.TarError) as exc:
@@ -2379,9 +2384,42 @@ def _write_tar(entries: list[tuple[Path, str]], dest: Path) -> bool:
         return False
 
 
-def write_config_archive(files: list[Path], dest_dir: Path, archive_name: str) -> bool:
-    """Tar config files (relative to CONFIG_ROOT, kept as their archive names) into dest_dir/archive_name."""
-    return _write_tar([(CONFIG_ROOT / p, str(p)) for p in files], dest_dir / archive_name)
+def write_config_archive(files: list[Path], dest_dir: Path, archive_name: str,
+                         carried: dict[str, bytes] | None = None) -> bool:
+    """Tar config files (relative to CONFIG_ROOT, kept as their archive names) into dest_dir/archive_name, plus
+    carried: copies of files that are gone now, taken from an earlier snapshot (carried_config)."""
+    entries = [(str(p), (CONFIG_ROOT / p).read_bytes()) for p in files] + sorted((carried or {}).items())
+    return _write_tar(entries, dest_dir / archive_name)
+
+
+def archive_members(archive: Path) -> dict[str, bytes]:
+    """Name -> contents of each plain file in a tar.gz."""
+    with tarfile.open(archive) as tar:
+        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+
+
+def carried_config(service: str, present: list[Path]) -> dict[str, bytes]:
+    """Config files the newest snapshot that has config held and that are gone now, with that snapshot's
+    contents. A snapshot taken while a .env was missing would otherwise hold no copy, become the newest, and make
+    plain 'restore' skip the .env, and retention would prune every snapshot that still had it (Firefly, live,
+    2026-12-10). So each snapshot carries the last copy forward, with a warning, until the file is back."""
+    have = {str(p) for p in present}
+    for snap in reversed(list_snapshots(service)):
+        archive = next(snap.glob("config_*.tar.gz"), None)
+        if archive is None:
+            continue  # from before config archives: look further back
+        try:
+            gone = {n: d for n, d in archive_members(archive).items() if n not in have}
+        except (OSError, tarfile.TarError) as exc:
+            warn(f"  couldn't read {archive} to carry missing config forward: {exc}")
+            return {}
+        for name in sorted(gone):
+            warn(f"  {name} is missing: keeping the copy from snapshot {snap.name} in this one")
+        if gone:
+            warn(f"  (put it back with: restore {service}; if you removed it on purpose, it is carried along until"
+                 " no snapshot has it)")
+        return gone
+    return {}
 
 
 def _contents_digest(pairs: list[tuple[str, bytes]]) -> str:
@@ -2395,10 +2433,7 @@ def _snapshot_digest(snap: Path) -> str | None:
     pairs: list[tuple[str, bytes]] = []
     try:
         for archive in sorted(snap.glob("*.tar.gz")):
-            with tarfile.open(archive) as tar:
-                for m in tar.getmembers():
-                    if m.isfile():
-                        pairs.append((m.name, tar.extractfile(m).read()))
+            pairs.extend(archive_members(archive).items())
     except (OSError, tarfile.TarError):
         return None  # unreadable: never "unchanged", so a fresh snapshot is written
     return _contents_digest(pairs)
@@ -2434,12 +2469,10 @@ def backup_host_config() -> bool:
     return True
 
 
-def restore_config_archive(archive: Path, overwrite: bool, note_kept: bool = True) -> bool:
+def restore_config_archive(archive: Path, overwrite: bool) -> bool:
     """Write a config archive's files back under CONFIG_ROOT. A missing file is written; one that matches is left
     alone; one that differs is kept (with a note) unless overwrite, which replaces it and keeps the old copy as
-    <name>.pre-restore-<ts>. note_kept=False skips the "take the snapshot's copy with --with-config" note, for a
-    caller that replaces those files itself next. An archive with anything but plain files inside the repo is
-    refused whole."""
+    <name>.pre-restore-<ts>. An archive with anything but plain files inside the repo is refused whole."""
     root = CONFIG_ROOT.resolve()
     try:
         with tarfile.open(archive) as tar:
@@ -2475,7 +2508,7 @@ def restore_config_archive(archive: Path, overwrite: bool, note_kept: bool = Tru
             fh.write(data)
         part.replace(target)
         success(f"  restored {name}")
-    if kept and note_kept:
+    if kept:
         warn(f"  kept the current {', '.join(kept)}: differs from the snapshot's copy")
         warn("  (to take the snapshot's copy, run the restore again with --with-config; the current one is kept as <name>.pre-restore-<ts>)")
     return True
@@ -2858,7 +2891,7 @@ def do_down(service: str, env: str, profile: str | None, no_backup: bool = False
         info(f"Stopping {service}...")
     if not BACKEND.compose_down(files, cenv, profile):
         # It used to report "stopped" anyway, so restore went on to overwrite the volumes of a still-running
-        # database. A missing env_file (Firefly's .env) is one way here: compose refuses even 'down' without it.
+        # database.
         error(f"{service}: docker compose down failed — it may still be running; no snapshot taken")
         return False
 
@@ -2950,8 +2983,10 @@ def do_backup(service: str, env: str, profile: str | None) -> bool:
         return False
 
     ok = do_down(service, env, profile, no_backup=False, force_snapshot=True)
-    if was_running:
-        do_up(service, env, profile)
+    # A service the backup stopped and couldn't start again is a failure too: the nightly timer alerts on it.
+    if was_running and not do_up(service, env, profile):
+        error(f"  {service} was snapshotted but did not start again")
+        ok = False
 
     return ok
 
@@ -2975,14 +3010,6 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             warn(f"No backup found for {service} — skipping")
             return True
         backup_dir = snaps[-1]
-
-    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
-    # pre-upgrade-...) no longer matches the timestamp in the file name.
-    config = next(backup_dir.glob("config_*.tar.gz"), None)
-    # Missing config goes back first: compose refuses to run, even to stop the service below, while an env_file
-    # is missing. Only missing files are written here, so nothing the safety snapshot should hold is replaced.
-    if config and not restore_config_archive(config, overwrite=False, note_kept=not with_config):
-        return False
 
     # Back up whatever's there right now before overwriting it — do_down
     # does this automatically as part of stopping.
@@ -3013,8 +3040,11 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             error(f"  failed to restore volume {base}")
             ok = False
 
-    # --with-config: replace changed config only now, after the safety snapshot recorded the current copies.
-    if config and with_config and not restore_config_archive(config, overwrite=True):
+    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
+    # pre-upgrade-...) no longer matches the timestamp in the file name. Restored after the safety snapshot, so
+    # with --with-config that snapshot holds the copies about to be replaced.
+    config = next(backup_dir.glob("config_*.tar.gz"), None)
+    if config and not restore_config_archive(config, overwrite=with_config):
         ok = False
 
     if any(backup_dir.glob(f"{service}_shareddb_*")):
@@ -3026,8 +3056,9 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
 
     # Mirror do_backup: put the service back the way it was found, so
     # 'restore' never leaves something the caller didn't ask to stop.
-    if was_running:
-        do_up(service, env, profile)
+    if was_running and not do_up(service, env, profile):
+        error(f"  {service} was restored but did not start again")
+        ok = False
 
     return ok
 

@@ -119,7 +119,7 @@ def test_a_failed_config_archive_fails_the_snapshot(fake, cli, repo, monkeypatch
     seed(fake, svc)
     clock(monkeypatch)
     repo(f"services/{svc}/.env", "APP_KEY=one")
-    monkeypatch.setattr(hs, "write_config_archive", lambda files, dest_dir, archive_name: False)
+    monkeypatch.setattr(hs, "write_config_archive", lambda *a, **k: False)
     assert cli("prod", "backup", svc) == 1
     assert not hs.list_snapshots(svc)
     assert (hs.BACKUP_ROOT / svc / f"failed-{STAMPS[0]}").is_dir()
@@ -243,7 +243,7 @@ def test_a_failed_host_snapshot_fails_the_run(fake, cli, repo, monkeypatch):
     svc = daily()
     seed(fake, svc)
     repo(".env", "DOMAIN=example.org")
-    monkeypatch.setattr(hs, "write_config_archive", lambda files, dest_dir, archive_name: False)
+    monkeypatch.setattr(hs, "write_config_archive", lambda *a, **k: False)
     assert cli("prod", "backup", svc) == 1
 
 
@@ -318,26 +318,6 @@ def test_volume_archives_skip_data_folder_and_config(tmp_path):
         ("app_cache", "app_cache.tar.gz"), ("app_db", "app_db_20260101-000000.tar.gz")]
 
 
-def test_restore_of_a_running_service_that_lost_its_env(fake, cli, repo, monkeypatch):
-    # Compose refuses to run, even 'down', when an env_file (Firefly: env_file: .env) is missing. Restore stops a
-    # running service for its safety snapshot first, so it has to put the missing config back before that.
-    svc, env = backed_up(fake, cli, repo, monkeypatch)
-    real_down = fake.compose_down
-
-    def down_needs_env(files, env_name, profile):
-        return env.is_file() and real_down(files, env_name, profile)
-
-    monkeypatch.setattr(fake, "compose_down", down_needs_env)
-    env.unlink()
-    fake.events.clear()
-    assert cli("prod", "restore", svc) == 0
-    assert env.read_text() == "APP_KEY=one"
-    kinds = [e[0] for e in fake.events]
-    assert "down" in kinds and kinds.index("down") < kinds.index("untar_volume"), \
-        "the service must really be stopped before its volumes are overwritten"
-    assert svc in fake.running, "started again, as it was"
-
-
 def test_down_reports_a_compose_down_that_failed(fake, cli, repo, monkeypatch):
     # It printed "stopped" and returned True whatever compose said, so restore went on to overwrite the volumes
     # of a database that was still running.
@@ -371,3 +351,61 @@ def test_with_config_does_not_also_say_to_rerun_with_it(fake, cli, repo, monkeyp
     env.write_text("APP_KEY=two")
     assert cli("prod", "restore", svc, "--with-config") == 0
     assert "run the restore again with --with-config" not in capsys.readouterr().out
+
+
+# ── a config file gone since the last snapshot ──
+
+
+def test_a_config_file_gone_since_the_last_snapshot_is_carried_forward(fake, cli, repo, monkeypatch, capsys):
+    # Found live (2026-12-10): a snapshot taken while Firefly's .env was missing held no config, became the newest,
+    # and plain 'restore' then reported success without bringing the .env back. Five nightly runs would have pruned
+    # every snapshot that still had it.
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    env = repo(f"services/{svc}/.env", "APP_KEY=one")
+    sync = repo(f"services/{svc}/sync.env", "TOKEN=old")
+    assert cli("prod", "backup", svc) == 0
+    env.unlink()
+    sync.write_text("TOKEN=new")
+    capsys.readouterr()
+    assert cli("prod", "backup", svc) == 0
+    newest = hs.list_snapshots(svc)[-1]
+    assert members(config_archive(newest)) == {f"services/{svc}/.env": "APP_KEY=one",
+                                               f"services/{svc}/sync.env": "TOKEN=new"}
+    out = capsys.readouterr().out
+    assert f"services/{svc}/.env" in out and "missing" in out, "a lost .env is worth a warning"
+
+
+def test_restore_from_the_newest_snapshot_brings_back_a_file_lost_before_it(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.unlink()
+    assert cli("prod", "backup", svc) == 0
+    assert cli("prod", "restore", svc) == 0
+    assert env.read_text() == "APP_KEY=one"
+
+
+def test_carry_forward_looks_past_snapshots_without_config(fake, cli, repo, monkeypatch):
+    # Snapshots from before config archives existed sit between; the newest one that has config is the source.
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    assert cli("prod", "backup", svc) == 0
+    config_archive(hs.list_snapshots(svc)[-1]).unlink()
+    env.unlink()
+    assert cli("prod", "backup", svc) == 0
+    assert members(config_archive(hs.list_snapshots(svc)[-1])) == {f"services/{svc}/.env": "APP_KEY=one"}
+
+
+def test_backup_fails_when_the_service_does_not_come_back(fake, cli, repo, monkeypatch):
+    # Found live: with Firefly's .env gone the snapshot worked, the restart didn't, and backup still exited 0, so the
+    # nightly timer would not have alerted on a service it left stopped.
+    svc = daily()
+    seed(fake, svc)
+    monkeypatch.setattr(fake, "compose_up", lambda *a, **k: (False, "env file .env not found"))
+    assert cli("prod", "backup", svc) == 1
+    assert hs.list_snapshots(svc), "the snapshot itself is still kept"
+
+
+def test_restore_fails_when_the_service_does_not_come_back(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(fake, "compose_up", lambda *a, **k: (False, "env file .env not found"))
+    assert cli("prod", "restore", svc) == 1
