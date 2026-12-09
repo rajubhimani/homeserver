@@ -40,10 +40,13 @@ spec:
       - name: firefly-permissions
         image: alpine:3.24.4
         args:
-        - chown
-        - -R
-        - '33:33'
-        - /var/www/html/storage
+        - sh
+        - -c
+        - mkdir -p /var/www/html/storage/app/public /var/www/html/storage/build /var/www/html/storage/database /var/www/html/storage/debugbar
+          /var/www/html/storage/export /var/www/html/storage/framework/cache/data /var/www/html/storage/framework/sessions
+          /var/www/html/storage/framework/testing /var/www/html/storage/framework/views/twig /var/www/html/storage/framework/views/v1
+          /var/www/html/storage/framework/views/v2 /var/www/html/storage/logs /var/www/html/storage/upload && chown -R 33:33
+          /var/www/html/storage
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -132,10 +135,6 @@ spec:
             memory: 512Mi
           limits:
             memory: 512Mi
-        securityContext:
-          runAsUser: 0
-          runAsGroup: 0
-          allowPrivilegeEscalation: false
         volumeMounts:
         - name: v-firefly-data
           mountPath: /var/www/html/storage
@@ -143,6 +142,8 @@ spec:
         - name: v-firefly-data
           mountPath: /var/www/html/storage/upload
           subPath: storage/upload
+        securityContext:
+          allowPrivilegeEscalation: false
       volumes:
       - name: v-firefly-data
         persistentVolumeClaim:

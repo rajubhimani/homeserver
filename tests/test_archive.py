@@ -59,3 +59,13 @@ def test_ignored_paths_drop_regenerable_and_duplicates(monkeypatch):
                       "services/photoprism/.env", "tests/__pycache__/", "CLAUDE.md", ""])
     monkeypatch.setattr(hs.subprocess, "run", lambda *a, **k: type("P", (), {"stdout": out})())
     assert hs.archive_ignored_paths() == [".env", "CLAUDE.md", "services/photoprism"]
+
+
+def test_archive_packs_a_backup_root_outside_service_data(fake, cli, monkeypatch, tmp_path):
+    dest = setup_archive(fake, monkeypatch, tmp_path)
+    (hs.BACKUP_ROOT / "firefly").mkdir(parents=True)  # tmp_path/backup: outside service_data
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "archive", str(dest)])
+    assert hs.main() == 0
+    _, mounts, members, _ = next(e for e in fake.events if e[0] == "archive")
+    assert set(mounts) == {"homeserver", "service_data", "meta", "backup"}
+    assert "backup" in members

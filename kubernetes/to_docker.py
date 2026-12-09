@@ -221,7 +221,7 @@ def preserve_existing(hs, svc: str, ts: str) -> Path | None:
     """The restore replaces a service's data folder and volumes with the cluster's. Whatever is
     there now (normally Docker's own state from before the move) is first kept as a snapshot
     folder `pre-k8s-<ts>`, so nothing is replaced without a copy."""
-    folder = hs.SERVICE_DATA_ROOT / svc
+    folder = hs.data_root_for(svc)
     vols = [v for v in hs.BACKEND.volumes_for_project(svc)]
     has_dir = folder.is_dir() and any(folder.iterdir())
     if not has_dir and not vols:
