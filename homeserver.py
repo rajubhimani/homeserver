@@ -156,23 +156,30 @@ def load_env_file(path: Path) -> dict[str, str]:
     return result
 
 
+def _custom_env_path(service: str, key: str, default: Path) -> Path | None:
+    """A path-valued KEY from services/<service>/.env, when it names a custom
+    place: absolute, ~, or relative to the service's folder. None when it is
+    unset, empty, or points at the default spot anyway (the .env.example
+    value), so the default keeps following SERVICE_DATA_ROOT."""
+    val = load_env_file(SERVICES_DIR / service / ".env").get(key, "").strip()
+    if not val:
+        return None
+    p = Path(os.path.expanduser(val))
+    if not p.is_absolute():
+        p = SERVICES_DIR / service / p
+    p = Path(os.path.normpath(p))
+    return None if p == default else p
+
+
 def data_root_for(service: str) -> Path:
-    """Where a service's DATA_ROOT lives on the host. DATA_ROOT from
-    services/<service>/.env wins when it names a custom place (absolute, ~,
-    or relative to the service's folder); otherwise, or when it points at the
-    default spot anyway (the .env.example value ../../service_data/data/<svc>),
-    the automatic SERVICE_DATA_ROOT/<service>. Every caller (compose's
-    DATA_ROOT, backup, restore, reset, mount check) goes through this, so a
-    custom path is backed up and restored from where the data really is."""
-    val = load_env_file(SERVICES_DIR / service / ".env").get("DATA_ROOT", "").strip()
-    if val:
-        p = Path(os.path.expanduser(val))
-        if not p.is_absolute():
-            p = SERVICES_DIR / service / p
-        p = Path(os.path.normpath(p))
-        if p != BASE_DIR / "service_data" / "data" / service:
-            return p
-    return SERVICE_DATA_ROOT / service
+    """Where a service's DATA_ROOT lives on the host: DATA_ROOT from its .env
+    when custom, else the automatic SERVICE_DATA_ROOT/<service>. Every caller
+    (compose's DATA_ROOT, backup, restore, reset, mount check) goes through
+    this, so a custom path is backed up and restored from where the data
+    really is."""
+    custom = _custom_env_path(service, "DATA_ROOT", BASE_DIR / "service_data" / "data" / service)
+    return custom or SERVICE_DATA_ROOT / service
+
 
 
 def load_services_json(path: Path) -> dict:
@@ -230,6 +237,18 @@ BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 # reset-backup-<ts> folders (each reset's verified pre-wipe snapshot) to keep
 # per service; they never count against BACKUP_RETENTION. -1 = unlimited.
 RESET_BACKUP_RETENTION = int(_ROOT_ENV.get("RESET_BACKUP_RETENTION", "5"))
+# BACKUP_ROOT in the root .env moves every service's snapshots
+# (<BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*) off the default
+# service_data/backup/: absolute, ~, or relative to this repo. Unset or empty
+# keeps the default.
+def backup_root_from(root_env: dict[str, str]) -> Path:
+    val = root_env.get("BACKUP_ROOT", "").strip()
+    if not val:
+        return BASE_DIR / "service_data" / "backup"
+    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val)))
+
+
+BACKUP_ROOT = backup_root_from(_ROOT_ENV)
 # 'subprocess' (default, zero extra deps) or 'python-on-whales' (optional —
 # uv sync --extra docker-sdk) for typed exceptions/structured errors instead
 # of parsed CLI text. Both call the same underlying docker/docker compose CLI
@@ -2146,21 +2165,21 @@ def backup_service(service: str) -> None:
     ts = time.strftime("%Y%m%d-%H%M%S")
     snap_dir = BACKUP_ROOT / service / ts
     snap_dir.mkdir(parents=True, exist_ok=True)
-    info(f"Backing up {service} -> service_data/backup/{service}/{ts}/")
+    info(f"Backing up {service} -> {snap_dir}/")
 
     # Timestamp in the filename too (not just the parent dir) so a file keeps
     # its identity if ever copied/moved out of its snapshot folder.
     for v in vols:
         fname = f"{v}_{ts}.tar.gz"
         if BACKEND.tar_volume_to(v, snap_dir, fname):
-            success(f"  {v} -> service_data/backup/{service}/{ts}/{fname}")
+            success(f"  {v} -> {snap_dir}/{fname}")
         else:
             error(f"  failed to back up volume {v}")
 
     if service_data_dir.is_dir():
         fname = f"service_data_{ts}.tar.gz"
         BACKEND.tar_dir_to(service_data_dir, snap_dir, fname)
-        success(f"  service_data -> service_data/backup/{service}/{ts}/{fname}")
+        success(f"  service_data -> {snap_dir}/{fname}")
 
     # The app's own database(s) on its shared server, as logical dumps.
     if has_shared_db:
@@ -2722,14 +2741,14 @@ def do_reset(service: str, env: str, profile: str | None) -> bool:
         if missing:
             error(f"  snapshot {new[-1].name} is missing {', '.join(missing)} — nothing deleted")
             return False
-        success(f"  snapshot verified: service_data/backup/{service}/{new[-1].name}/")
+        success(f"  snapshot verified: {new[-1]}/")
         # Keep it out of regular retention: it's the only copy of the data
         # about to be wiped, and later downs/backups would otherwise push it
         # out. Renamed, not copied — same data, no extra disk.
         kept = new[-1].with_name(f"reset-backup-{new[-1].name}")
         new[-1].rename(kept)
         prune_reset_backups(service)
-        success(f"  kept as service_data/backup/{service}/{kept.name}/ (never pruned by BACKUP_RETENTION; newest {RESET_BACKUP_RETENTION} reset backups kept)")
+        success(f"  kept as {kept}/ (never pruned by BACKUP_RETENTION; newest {RESET_BACKUP_RETENTION} reset backups kept)")
     else:
         kept = None
 
@@ -3133,6 +3152,7 @@ def archive_meta(meta_dir: Path, running: list[str]) -> None:
         "  cp -a <staging>/homeserver/. homeserver/   ('/.', not '/*': .env is a dotfile)\n"
         "  sudo mv <staging>/service_data <data drive>/service_data\n"
         "  ln -s <data drive>/service_data homeserver/service_data\n"
+        "  backup/ present? It is BACKUP_ROOT from .env: move it back there\n"
         "  edit homeserver/.env for this machine (RUNTIME, DOCKER_SOCKET), then:\n"
         "  uv run homeserver.py prod restore all -y   (volumes and databases from snapshots)\n"
         "  uv run homeserver.py prod up all\n"
@@ -3182,7 +3202,11 @@ def do_archive(dest: str) -> int:
         warn("  For a fully consistent archive: 'down all' (or 'backup <service>') first.")
 
     data_real = (BASE_DIR / "service_data").resolve()
-    needed = tree_size(data_real) - tree_size(data_real / "cache")
+    # A BACKUP_ROOT moved out of service_data/ (root .env) is packed as its
+    # own top-level 'backup/' part, so the archive still holds the snapshots.
+    backup_real = BACKUP_ROOT.resolve()
+    backup_outside = backup_real.is_dir() and not backup_real.is_relative_to(data_real)
+    needed = tree_size(data_real) - tree_size(data_real / "cache") + (tree_size(backup_real) if backup_outside else 0)
     free = shutil.disk_usage(dest_dir).free
     if free < needed:
         error(f"Not enough space in {dest_dir}: need up to {needed / 1e9:.1f} GB, {free / 1e9:.1f} GB free")
@@ -3196,9 +3220,15 @@ def do_archive(dest: str) -> int:
         archive_meta(meta, running)
         header(f"Archiving to {out}")
         info(f"{len(ignored)} git-ignored path(s) from the repo, service_data (minus cache), meta (README, MANIFEST, git bundle)...")
+        mounts = {BASE_DIR: "homeserver", data_real: "service_data", meta: "meta"}
+        members = [f"homeserver/{p}" for p in ignored] + ["service_data", "meta"]
+        if backup_outside:
+            mounts[backup_real] = "backup"
+            members.append("backup")
+            info(f"  + snapshots from BACKUP_ROOT {backup_real} (as backup/)")
         ok, err = BACKEND.archive_paths(
-            {BASE_DIR: "homeserver", data_real: "service_data", meta: "meta"},
-            [f"homeserver/{p}" for p in ignored] + ["service_data", "meta"],
+            mounts,
+            members,
             ARCHIVE_EXCLUDES,
             out,
         )
