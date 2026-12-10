@@ -475,13 +475,29 @@ PROXY_STANDBY = "nginx"
 HEALTH_TIMEOUT = 180
 
 
+def private_file_sh(path: str, folder: str) -> str:
+    """Shell that makes a file a container just wrote mode 600, owned like `folder` (the host folder it sits in).
+    Archives and dumps hold secrets; the container runs as root, and on rootless Podman root is the host user, so
+    taking the folder's owner works for both."""
+    return f"chown \"$(stat -c %u:%g '{folder}')\" '{path}' && chmod 600 '{path}'"
+
+
 def tar_to_backup_cmd(archive_name: str) -> str:
     """Shell for the throwaway alpine container that tars /from into /backup/<archive_name>. Written as
     <name>.part, read back with gzip -t, and only then renamed: a file under its final name is always a
-    complete archive, and a failed run leaves nothing that looks like one (reset and restore trust names)."""
+    complete archive, and a failed run leaves nothing that looks like one (reset and restore trust names).
+    The archive is mode 600 and owned by the snapshot folder's owner: it can hold database files and secrets."""
     part = f"/backup/{archive_name}.part"
-    return (f"tar czf '{part}' -C /from . && gzip -t '{part}' && mv '{part}' '/backup/{archive_name}'"
-            f" || {{ rm -f '{part}'; exit 1; }}")
+    return (f"umask 077 && tar czf '{part}' -C /from . && gzip -t '{part}' && {private_file_sh(part, '/backup')}"
+            f" && mv '{part}' '/backup/{archive_name}' || {{ rm -f '{part}'; exit 1; }}")
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write a file only its owner can read (database dumps hold password hashes and app secrets)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    path.chmod(0o600)  # O_CREAT's mode only applies to a new file
 
 # ── Output helpers ──────────────────────────────────────────────────
 
@@ -969,8 +985,9 @@ class SubprocessBackend(DockerBackend):
         for host, name in mounts.items():
             args += ["-v", f"{Path(host).resolve()}:/src/{name}:ro"]
         args += ["-v", f"{dest_file.parent.resolve()}:/out", "alpine:3.21", "sh", "-c",
-                 "cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
-                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"]
+                 "umask 077 && cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
+                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"
+                 + f" && {private_file_sh(f'/out/{dest_file.name}', '/out')}"]
         proc = subprocess.run(args, input="\n".join(members).encode(), capture_output=True)
         return proc.returncode == 0, (proc.stderr or b"").decode(errors="replace")
 
@@ -1285,8 +1302,9 @@ class PythonOnWhalesBackend(DockerBackend):
         for host, name in mounts.items():
             args += ["-v", f"{Path(host).resolve()}:/src/{name}:ro"]
         args += ["-v", f"{dest_file.parent.resolve()}:/out", "alpine:3.21", "sh", "-c",
-                 "cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
-                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"]
+                 "umask 077 && cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
+                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"
+                 + f" && {private_file_sh(f'/out/{dest_file.name}', '/out')}"]
         proc = subprocess.run(args, input="\n".join(members).encode(), capture_output=True)
         return proc.returncode == 0, (proc.stderr or b"").decode(errors="replace")
 
@@ -1787,7 +1805,7 @@ def dump_shared_db(service: str, dest_dir: Path, ts: str) -> bool:
             all_ok = False
             continue
         part = dest_dir / f"{fname}.part"   # same rule as the tars: only a complete file gets the real name
-        part.write_bytes(data)
+        write_private(part, data)
         part.rename(dest_dir / fname)
         shown = dest_dir.relative_to(BASE_DIR) if dest_dir.is_relative_to(BASE_DIR) else dest_dir
         success(f"  {c['container']}/{db} -> {shown}/{fname}")
@@ -3582,7 +3600,7 @@ def do_dump(service: str, env: str, profile: str | None) -> bool:
         error(f"  pg_dump failed: {err}")
         return False
 
-    dump_file.write_bytes(data)
+    write_private(dump_file, data)
     success(f"  dumped {len(data):,} bytes")
 
     # Roles are cluster-wide, not captured by the per-database dump above —
@@ -3594,7 +3612,7 @@ def do_dump(service: str, env: str, profile: str | None) -> bool:
     roles_ok, roles_data, roles_err = BACKEND.db_pg_dumpall_roles(db_container, user)
     if roles_ok:
         roles_file = dump_dir / f"{service}_roles_{ts}.sql"
-        roles_file.write_bytes(roles_data)
+        write_private(roles_file, roles_data)
         success(f"  dumped roles ({len(roles_data):,} bytes)")
     else:
         warn(f"  pg_dumpall --roles-only failed (continuing without it): {roles_err}")

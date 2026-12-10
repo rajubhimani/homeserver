@@ -119,6 +119,23 @@ def test_archives_get_their_name_only_after_a_good_read_back():
     assert "rm -f '/backup/v_1.tar.gz.part'; exit 1" in cmd
 
 
+def test_archives_are_private_before_they_get_their_name():
+    # Data archives hold database files and secrets: mode 600, owned by the snapshot folder's owner (the host
+    # user), set before the rename so no complete archive is ever world-readable.
+    cmd = hs.tar_to_backup_cmd("v_1.tar.gz")
+    assert cmd.startswith("umask 077 && ")
+    assert cmd.index("gzip -t") < cmd.index("stat -c %u:%g '/backup'") < cmd.index("chmod 600") < cmd.index("mv ")
+
+
+def test_write_private_is_owner_only_even_over_an_existing_file(tmp_path):
+    dump = tmp_path / "app.dump"
+    dump.write_bytes(b"old")
+    dump.chmod(0o644)
+    hs.write_private(dump, b"pg_dump output")
+    assert dump.read_bytes() == b"pg_dump output"
+    assert dump.stat().st_mode & 0o777 == 0o600
+
+
 def test_retention_minus_one_still_keeps_everything(fake, cli, monkeypatch):
     svc = daily()
     seed(fake, svc)

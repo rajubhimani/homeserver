@@ -182,7 +182,7 @@ APP_KEY=PLEASE_CHANGE_ME_32_CHARACTERS_X
 | `pattern=REGEX` | a full match (no spaces; write `\s`) |
 | `path-exists` | an existing file or folder (relative paths start at the service folder) |
 
-Rules apply to non-empty values; add `required` to forbid empty. Secrets get a placeholder value from the list above, so a copied `.env` can't start until it's filled in. A misspelled rule fails the check, and `tests/test_config_check.py` checks that every `@check` line in the repo parses and that each example value passes its own rules.
+Rules apply to non-empty values; add `required` to forbid empty. Secrets get a placeholder value from the list above, so a copied `.env` can't start until it's filled in. **Every placeholder needs a strength or format rule as well as `required`**, or `123` would pass: `min-len=32` for generated secrets (database passwords, app keys, JWT secrets), `min-len=16` for passwords a person types, and `len=`/`pattern=` where the app needs an exact form (Laravel `APP_KEY` `pattern=base64:[A-Za-z0-9+/]{43}=`, Supabase's JWTs, ntfy `tk_` tokens). Check that the generate command in the comment meets the rule. `tests/test_config_check.py` fails on a placeholder with only `required`. A misspelled rule fails the check, and `tests/test_config_check.py` checks that every `@check` line in the repo parses and that each example value passes its own rules.
 
 ### Managed-cloud parity (orchestrators and backing services)
 
