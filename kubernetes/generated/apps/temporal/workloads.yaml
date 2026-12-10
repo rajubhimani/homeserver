@@ -32,7 +32,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: temporal-env
@@ -43,7 +43,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: temporal-schema-setup
-        image: temporalio/admin-tools:1.32.2
+        image: temporalio/admin-tools:1.32.3
         command:
         - /bin/sh
         - -c
@@ -88,7 +88,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: temporal
-        image: temporalio/server:1.32.2
+        image: temporalio/server:1.32.3
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -185,7 +185,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-temporal
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -194,7 +194,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: temporal-admin-tools
-        image: temporalio/admin-tools:1.32.2
+        image: temporalio/admin-tools:1.32.3
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -241,7 +241,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-temporal
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -250,7 +250,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: temporal-ui
-        image: temporalio/ui:2.58.1
+        image: temporalio/ui:2.60.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -326,7 +326,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-temporal
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -334,7 +334,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: temporal-create-namespace
-        image: temporalio/admin-tools:1.32.2
+        image: temporalio/admin-tools:1.32.3
         command:
         - /bin/sh
         - -c
@@ -360,7 +360,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: temporal-worker
-        image: homeserver/temporal-worker:1.37.0-envconfig
+        image: homeserver/temporal-worker:1.38.0-envconfig
         envFrom:
         - configMapRef:
             name: homeserver-root

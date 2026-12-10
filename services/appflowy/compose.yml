@@ -25,7 +25,7 @@ services:
   appflowy-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: appflowy-redis
     deploy:
       resources:
@@ -91,7 +91,7 @@ services:
       - homeserver
 
   appflowy-gotrue:
-    image: appflowyinc/gotrue:0.22.2
+    image: appflowyinc/gotrue:0.22.7
     container_name: appflowy-gotrue
     deploy:
       resources:
@@ -132,7 +132,7 @@ services:
       - homeserver
 
   appflowy-cloud:
-    image: appflowyinc/appflowy_cloud:0.22.2
+    image: appflowyinc/appflowy_cloud:0.22.8
     container_name: appflowy-cloud
     deploy:
       resources:
@@ -176,7 +176,7 @@ services:
       - homeserver
 
   appflowy-web:
-    image: appflowyinc/appflowy_web:0.21.0
+    image: appflowyinc/appflowy_web:0.22.5
     container_name: appflowy-web
     deploy:
       resources:
@@ -196,7 +196,7 @@ services:
       - homeserver
 
   appflowy-admin:
-    image: appflowyinc/admin_frontend:0.21.0
+    image: appflowyinc/admin_frontend:0.22.2
     container_name: appflowy-admin
     deploy:
       resources:
@@ -216,7 +216,7 @@ services:
       - homeserver
 
   appflowy-nginx:
-    image: nginx:1.31.9-alpine
+    image: nginx:1.31.11-alpine
     container_name: appflowy-nginx
     deploy:
       resources:

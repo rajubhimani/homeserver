@@ -10,7 +10,7 @@ services:
   # permission denied [process uid=1000 gid=0, dir owner uid=0 gid=0]" --
   # confirmed live via an actual wipe-and-restart test, not assumed.
   vikunja-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: vikunja-permissions
     deploy:
       resources:

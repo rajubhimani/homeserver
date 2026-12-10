@@ -10,7 +10,7 @@ services:
   # cert.p12 -- that's a real file the user must provide (see docs/
   # services/documenso.md), not something to mkdir a directory over.
   documenso-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: documenso-permissions
     deploy:
       resources:

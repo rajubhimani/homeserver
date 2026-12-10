@@ -1,6 +1,6 @@
 services:
   syncthing-permissions:
-    image: alpine:3.24
+    image: alpine:3.25
     container_name: syncthing-permissions
     deploy:
       resources:
@@ -14,7 +14,7 @@ services:
     command: chown -R 1000:1000 /config
 
   syncthing:
-    image: lscr.io/linuxserver/syncthing:2.1.5
+    image: lscr.io/linuxserver/syncthing:2.2.0
     container_name: syncthing
     deploy:
       resources:

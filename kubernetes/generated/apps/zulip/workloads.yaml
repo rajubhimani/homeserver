@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: zulip
-        image: ghcr.io/zulip/zulip-server:13.3-0
+        image: ghcr.io/zulip/zulip-server:13.4-0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -210,7 +210,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: zulip-memcached
-        image: memcached:1.6.45-alpine
+        image: memcached:1.6.46-alpine
         args:
         - sh
         - -euc
@@ -276,7 +276,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: zulip-rabbitmq
-        image: rabbitmq:4.3.7
+        image: rabbitmq:4.4.1
         args:
         - sh
         - -euc
@@ -358,7 +358,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: zulip-redis
-        image: valkey/valkey:9.1.4-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - sh
         - -euc

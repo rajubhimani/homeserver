@@ -7,7 +7,7 @@
 **Purpose:** Durable execution engine for reliable distributed workflows — automatic retries, state persistence, and long-running processes that survive crashes.
 **Port:** `8138` (host) → `8080` (container, `temporal-ui`) | **Data:** DB in a named volume; no `DATA_ROOT`-scoped app data | **Requires:** Postgres
 
-**Pinned versions:** `temporalio/server` and `temporalio/admin-tools` `1.32.2`, `temporalio/ui` `2.58.1` (`TEMPORAL_VERSION`/`TEMPORAL_ADMINTOOLS_VERSION`/`TEMPORAL_UI_VERSION` in `.env`; checked 2026-11-19). 1.32.2 is a patch with security fixes; its one potential break is that `ValidateWorkerDeploymentVersionComputeConfig` now needs namespace write access ([release notes](https://github.com/temporalio/temporal/releases/tag/v1.32.2)). Patches inside a minor need no stepping; only minor moves do (see below).
+**Pinned versions:** `temporalio/server` and `temporalio/admin-tools` `1.32.3`, `temporalio/ui` `2.60.1` (`TEMPORAL_VERSION`/`TEMPORAL_ADMINTOOLS_VERSION`/`TEMPORAL_UI_VERSION` in `.env`; checked 2026-12-10: 1.32.3 is a security patch). 1.32.2 is a patch with security fixes; its one potential break is that `ValidateWorkerDeploymentVersionComputeConfig` now needs namespace write access ([release notes](https://github.com/temporalio/temporal/releases/tag/v1.32.2)). Patches inside a minor need no stepping; only minor moves do (see below).
 
 **Database:** on the shared Postgres server ([shared-postgres](../shared-postgres.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-postgres` before this service and creates its database plus `temporal_visibility` and login from `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` in `services/temporal/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
@@ -29,7 +29,7 @@ Open `https://temporal.<domain>/` (or `http://<host>:8138` in dev) — no login/
 
 ## Architecture — 6 containers (database on `shared-postgres`); the deprecated `temporalio/auto-setup` image is no longer used
 
-- **Database:** two databases (`${POSTGRES_DB}` and `temporal_visibility`) on `shared-postgres`, `DB=postgres12` driver (works for any Postgres 12+, not a version pin — the shared server runs `postgres:18.6-alpine`, not the `postgres:16` the official `.env` happens to pin)
+- **Database:** two databases (`${POSTGRES_DB}` and `temporal_visibility`) on `shared-postgres`, `DB=postgres12` driver (works for any Postgres 12+, not a version pin — the shared server runs `postgres:18.7-alpine`, not the `postgres:16` the official `.env` happens to pin)
 - `temporal-schema-setup` — one-shot (`temporalio/admin-tools`, `restart: "no"`): runs `temporal-sql-tool create`/`setup-schema`/`update-schema` for both the main and visibility databases before the server starts. Replaces what the deprecated `temporalio/auto-setup` image used to do automatically at boot; idempotent (a no-op once already applied).
 - `temporal` — `temporalio/server` image (not `auto-setup`): runs the actual server (frontend/history/matching/internal-worker services bundled in one process); expects the schema to already exist, which `temporal-schema-setup` provides
 - `temporal-create-namespace` — one-shot (`temporalio/admin-tools`, `restart: "no"`): registers the `default`/`staging`/`production` namespaces (describe-then-create, idempotent) — replaces `auto-setup`'s automatic `default`-namespace registration, extended to three namespaces here

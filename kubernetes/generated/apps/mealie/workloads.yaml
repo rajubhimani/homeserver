@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: mealie-env
@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: mealie
-        image: ghcr.io/mealie-recipes/mealie:v3.31.0
+        image: ghcr.io/mealie-recipes/mealie:v3.32.0
         envFrom:
         - configMapRef:
             name: homeserver-root

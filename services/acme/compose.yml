@@ -2,7 +2,7 @@ services:
   # Issues and renews the wildcard certificate (*.DOMAIN + DOMAIN) with lego and DNS-01.
   # See acme.sh. Idles, requesting nothing, until ACME_EMAIL and CLOUDFLARE_DNS_API_TOKEN are set.
   acme:
-    image: goacme/lego:v5.8.1
+    image: goacme/lego:v5.9.0
     container_name: acme
     deploy:
       resources:
@@ -12,6 +12,8 @@ services:
     env_file: .env
     environment:
       DOMAIN: ${DOMAIN}
+      # lego v5.9 changed its default key to EC384; keep the EC256 keys certificates had before.
+      LEGO_KEY_TYPE: EC256
     # The image's entrypoint is the lego binary itself (/lego), so replace it with the loop.
     entrypoint: ["/bin/sh", "/acme.sh"]
     volumes:
@@ -34,7 +36,7 @@ services:
   # first certificate (nginx-plain only opens its HTTPS listeners at startup). It talks to the Docker
   # socket and only ever touches the nginx-plain container, like cloudflared-watchdog.
   acme-reload:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: acme-reload
     deploy:
       resources:

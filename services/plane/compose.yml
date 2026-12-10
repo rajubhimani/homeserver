@@ -3,7 +3,7 @@
 # see docs/services/shared-postgres.md.
 services:
   plane-redis:
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: plane-redis
     deploy:
       resources:
@@ -22,7 +22,7 @@ services:
       - homeserver
 
   plane-mq:
-    image: rabbitmq:4.3.7-alpine
+    image: rabbitmq:4.4.1-alpine
     container_name: plane-mq
     deploy:
       resources:

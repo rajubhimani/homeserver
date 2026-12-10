@@ -29,7 +29,7 @@ services:
       - homeserver
 
   zulip-memcached:
-    image: memcached:1.6.45-alpine
+    image: memcached:1.6.46-alpine
     container_name: zulip-memcached
     restart: unless-stopped
     secrets:
@@ -60,7 +60,7 @@ services:
       - homeserver
 
   zulip-rabbitmq:
-    image: rabbitmq:4.3.7
+    image: rabbitmq:4.4.1
     container_name: zulip-rabbitmq
     restart: unless-stopped
     secrets:
@@ -94,7 +94,7 @@ services:
   zulip-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: zulip-redis
     restart: unless-stopped
     secrets:

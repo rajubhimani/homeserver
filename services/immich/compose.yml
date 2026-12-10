@@ -1,6 +1,6 @@
 services:
   immich-server:
-    image: ghcr.io/immich-app/immich-server:v3.3.5
+    image: ghcr.io/immich-app/immich-server:v3.4.2
     container_name: immich-server
     deploy:
       resources:
@@ -43,8 +43,11 @@ services:
       - homeserver
 
   immich-machine-learning:
-    image: ghcr.io/immich-app/immich-machine-learning:v3.3.5
+    image: ghcr.io/immich-app/immich-machine-learning:v3.4.2
     container_name: immich-ml
+    environment:
+      # Upstream's v3.4 compose: "v2" downloads the newer model exports ("main" = the original ones).
+      MACHINE_LEARNING_MODEL_REVISION: v2
     deploy:
       resources:
         limits:
@@ -57,7 +60,7 @@ services:
       - homeserver
 
   immich-redis:
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: immich-redis
     deploy:
       resources:

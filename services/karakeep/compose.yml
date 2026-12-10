@@ -53,7 +53,7 @@ services:
       - homeserver
 
   karakeep:
-    image: ghcr.io/karakeep-app/karakeep:0.35.0
+    image: ghcr.io/karakeep-app/karakeep:0.36.0
     container_name: karakeep
     deploy:
       resources:

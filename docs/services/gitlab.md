@@ -32,6 +32,7 @@ docker exec -it gitlab gitlab-rake "gitlab:password:reset[root]"
 
 ## Notes
 
+- **Upgrade path (2026-12-10):** pinned to `19.5.10-ce.0`, runner `v19.5.5`. 19.5 is a [required upgrade stop](https://docs.gitlab.com/update/upgrade_paths/), so an install on 19.4 can't jump straight to 19.6. After this update, wait until **Admin → Monitoring → Background migrations** shows none pending, then bump to `19.6.x` (runner to the matching `v19.6.x`). 19.6.2+ removes merge request approvals on the first new push, so merge approved MRs before that hop.
 - All config goes through `GITLAB_OMNIBUS_CONFIG` in compose (Ruby format)
 - SSH clone port: `2224`; HTTP-only internally (`nginx['listen_https'] = false`) since Cloudflare/nginx-plain terminates TLS in front
 - **Bundled Postgres/Redis** — the omnibus `gitlab-ce` image runs its own internal Postgres and Redis inside the single `gitlab` container; there's no separate `gitlab-db` container the way most other services in this stack have. Its data lives in the named volume `gitlab-data` (`/var/opt/gitlab`), which already follows the same named-volume-not-bind-mount rule as a standalone DB container, for the same reason (see the `homeserver-postgres` skill).
