@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Open-source HR management — employee records, leave, time tracking, recruitment.
-**Port:** `8125` (host) → `80` (container) | **Data:** ⚠ none persisted yet, see below | **Requires:** MariaDB
+**Port:** `8125` (host) → `80` (container) | **Data:** named volume `orangehrm-confs` (installer config); everything else in the shared database | **Requires:** MariaDB
 
 **Database:** on the shared MariaDB server ([shared-mariadb](shared-mariadb.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-mariadb` before this service and creates its database and login from `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` in `services/orangehrm/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
@@ -19,11 +19,22 @@ Two official-ish Docker paths exist for OrangeHRM, and neither is in great shape
 
 This `compose.yml` uses standard container-name networking (`shared-mariadb` on the shared `homeserver` network) instead of the wiki's manual IP-lookup approach, which should work the same way every other multi-container service here does — but **the DB connection step still has to be completed through OrangeHRM's own web installer on first visit**, pointing it at host `shared-mariadb`, port `3306`, and the `MYSQL_DATABASE`/`MYSQL_USER`/`MYSQL_PASSWORD` values from `.env` (homeserver.py has already created that database and user on the shared server; choose the installer's "existing empty database" option). This is not fully pre-wired like every other service in this stack.
 
-### No persistent data volume — needs follow-up before real use
+### What is kept: the installer's config file (fixed 2026-12-11)
 
-Verified by inspecting a running container: the app root is `/var/www/html` (not `/var/www/html/orangehrm` — an earlier guess in this doc was wrong and has been corrected). Config/upload paths that would need persisting (`src/config`, `web/images`, etc.) aren't populated until the web installer actually runs, and blind-mounting a host directory over any of those paths risks **silently overlaying and losing the baked-in app files that ship inside the image** (bind mounts replace, they don't merge). Rather than guess again, `compose.yml` currently mounts nothing for the app container — **all app state lives only inside the container and is lost if it's recreated.**
+The web installer writes one file outside the database: `lib/confs/Conf.php`, the database settings. Found by running
+the installer on 5.9 and listing what changed. It wrote no encryption key (`lib/confs/cryptokeys/` stays empty), and
+OrangeHRM 5 stores attachments in MariaDB. The image declares the whole app root `/var/www/html` as an anonymous
+volume, which a recreated container doesn't get back. So until 2026-12-11, every `down`/`up` sent OrangeHRM back
+to the installer, even though its tables were still in the database.
 
-To fix this properly: run the web installer once, then inspect the container (`docker exec -it orangehrm find /var/www/html -newer /var/www/html/index.php -maxdepth 3`) to see exactly which paths the installer wrote to, and add bind mounts for those specific subdirectories only — never the app root.
+`compose.yml` now mounts the named volume `orangehrm-confs` on `/var/www/html/lib/confs` only, never the app root.
+On first use Docker fills it from the image, and the installer's `Conf.php` then survives recreation and goes
+into snapshots with the service's other volumes. A live test confirmed it: install, then `down`/`up` twice, and the
+login page still loads.
+
+**After an image update**, run `down` then `up` instead of a bare `up`. `docker compose up` on a changed image
+carries the old anonymous volume, holding the old version's app files, into the new container. `down` drops it,
+so the new code is used, and `Conf.php` stays in its named volume.
 
 ## Setup
 

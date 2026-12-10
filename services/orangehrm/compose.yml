@@ -23,8 +23,17 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+    # The image declares /var/www/html as an anonymous volume, which a fresh container doesn't inherit: the
+    # web installer's lib/confs/Conf.php (DB settings) was lost on every down/up and sent the app back to the
+    # installer. Conf.php is the only state outside the database (attachments are stored in MariaDB), so it gets
+    # a named volume, which survives recreation and is part of snapshots.
+    volumes:
+      - orangehrm-confs:/var/www/html/lib/confs
     networks:
       - homeserver
+
+volumes:
+  orangehrm-confs:
 
 networks:
   homeserver:
