@@ -2245,7 +2245,7 @@ data:
             # the browser pop its native login dialog on landing-page load, same
             # bug as the Supabase health route (see that block's comment above).
             set $upstream http://firefoxUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/firefox/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2253,7 +2253,7 @@ data:
 
         location /health/chromium {
             set $upstream http://chromiumUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/chromium/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2261,7 +2261,7 @@ data:
 
         location /health/brave {
             set $upstream http://braveUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/brave/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2269,7 +2269,7 @@ data:
 
         location /health/mullvad-browser {
             set $upstream http://mullvad-browserUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/mullvad-browser/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2277,7 +2277,7 @@ data:
 
         location /health/librewolf {
             set $upstream http://librewolfUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/librewolf/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2285,7 +2285,7 @@ data:
 
         location /health/zen {
             set $upstream http://zenUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/zen/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2293,7 +2293,7 @@ data:
 
         location /health/helium {
             set $upstream http://heliumUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/helium/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2301,7 +2301,7 @@ data:
 
         location /health/chrome {
             set $upstream http://chromeUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/chrome/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2309,7 +2309,7 @@ data:
 
         location /health/edge {
             set $upstream http://edgeUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/edge/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2317,7 +2317,7 @@ data:
 
         location /health/vivaldi {
             set $upstream http://vivaldiUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/vivaldi/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
