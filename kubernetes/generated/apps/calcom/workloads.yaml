@@ -51,6 +51,8 @@ spec:
         env:
         - name: DATABASE_DIRECT_URL
           value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)
+        - name: DATABASE_HOST
+          value: $(DB_HOST):$(DB_PORT)
         - name: DATABASE_URL
           value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)
         - name: NEXTAUTH_URL
