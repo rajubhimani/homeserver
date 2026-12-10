@@ -98,6 +98,8 @@ Confirmed working: user count, table count, and a real `/api/v1/users/search` re
 
 ## Actions runner
 
+Until `RUNNER_UUID`/`RUNNER_TOKEN` are set, `forgejo-runner` **waits** (since 2026-12-11; it used to exit and crash-loop): its log says `waiting for RUNNER_UUID/RUNNER_TOKEN`. Register it with these steps, then restart it:
+
 1. In Forgejo, go to **Site Administration → Actions → Runners → Create new Runner** and copy both the **UUID** and **Token** shown (only shown once).
 2. Set `RUNNER_UUID`/`RUNNER_TOKEN` (and optionally `RUNNER_LABELS`) in `services/forgejo/.env`.
 3. `uv run homeserver.py dev up forgejo`

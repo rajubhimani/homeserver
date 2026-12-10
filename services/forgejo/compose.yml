@@ -127,9 +127,12 @@ services:
       - /bin/sh
       - -c
       - |
+        # Until the runner is registered (UUID/token come from Forgejo's admin UI after first login) it waits
+        # quietly instead of crash-looping; restart it after filling them in.
         if [ -z "$$RUNNER_UUID" ] || [ -z "$$RUNNER_TOKEN" ]; then
-          echo "forgejo-runner: RUNNER_UUID/RUNNER_TOKEN unset -- set them in services/forgejo/.env (get both from https://forgejo.${DOMAIN}/-/admin/actions/runners, 'Create new Runner')" >&2
-          exit 1
+          echo "forgejo-runner: waiting for RUNNER_UUID/RUNNER_TOKEN in services/forgejo/.env (get both from https://forgejo.${DOMAIN}/-/admin/actions/runners, 'Create new Runner')" >&2
+          trap 'exit 0' TERM INT
+          while :; do sleep 3600 & wait $$!; done
         fi
         LABELS_YAML=$$(echo "$$RUNNER_LABELS" | tr ',' '\n' | sed 's/^/            - "/; s/$/"/')
         # forgejo-runner itself has the host docker.sock (below), but each job
