@@ -242,6 +242,11 @@ spec:
         - configMapRef:
             name: homeserver-root
         env:
+        - name: PENPOT_FLAGS
+          valueFrom:
+            secretKeyRef:
+              name: penpot-env
+              key: PENPOT_FLAGS
         - name: PENPOT_PUBLIC_URI
           value: https://penpot.$(DOMAIN)
         ports:

@@ -36,6 +36,22 @@ Open `https://penpot.<domain>/` (or `http://<host>:8131` in dev) and create the 
 
 Two services from the official upstream compose are deliberately **not** included: `penpot-mcp` (Model Context Protocol server for AI tool integration — opt-in, not needed for normal use) and `penpot-mailcatch` (a dev-only SMTP-catching tool for testing emails without a real mail server — replaced here by real `PENPOT_SMTP_*` settings in `.env`).
 
+### Admin Console is off (2.20+)
+
+Penpot 2.20 turns the **Admin Console** on by default (`:admin-console` in `common/flags.cljc`). The backend and the
+frontend's nginx then refuse to start unless a `penpot-admin-console` container exists. The live test on 2026-12-11
+found this: the backend crash-looped on `admin-console consumer not configured, missing :admin-console-uri`, and the
+frontend on `host not found in upstream "penpot-admin-console"`.
+
+That console is the back office of **Penpot Enterprise**, the paid plan
+([enterprise-plan docs](https://github.com/penpot/penpot/blob/2.20.0/docs/user-guide/account-teams/enterprise-plan.njk)).
+It ships as a closed-source image with database access, so this stack doesn't run it. Instead `PENPOT_FLAGS` includes
+`disable-admin-console`, the switch both sides honour: the frontend's `nginx-entrypoint.sh` drops the route, and the
+backend's consumer skips on the flag. The frontend now receives `PENPOT_FLAGS` too, as in upstream's compose.
+
+The new **MCP** server (`penpot-mcp`) is opt-in: the frontend only routes to it with `enable-mcp`, so it isn't added
+either.
+
 ## Using it day to day
 
 No confirmed official mobile app as of this check (a mobile app has been a long-standing community feature request, not something shipped) — `https://penpot.${DOMAIN}` in a browser is the primary way in on any platform. A community plugin, **Mockup Mirror**, pairs with a companion Android app to preview a design live on a physical device during design work, if that specific workflow is wanted.

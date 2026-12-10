@@ -108,6 +108,9 @@ services:
     restart: unless-stopped
     environment:
       PENPOT_PUBLIC_URI: https://penpot.${DOMAIN}
+      # The frontend's nginx-entrypoint.sh reads the flags too (upstream passes them to every Penpot container):
+      # without "disable-admin-console" it routes /admin-console to a penpot-admin-console host and nginx won't start.
+      PENPOT_FLAGS: ${PENPOT_FLAGS}
     volumes:
       - ${DATA_ROOT}/assets:/opt/data/assets
     healthcheck:
