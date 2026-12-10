@@ -2849,7 +2849,10 @@ def env_file_problems(env_path: Path, example: Path, service: str | None,
     values = load_env_file(env_path)
     errors: list[str] = []
     warnings: list[str] = []
-    missing = [k for k in schema if k not in values and not (service and k in INJECTED_KEYS)]
+    # DATA_ROOT and the other path settings that follow DATA_DIR/MEDIA_DIR: unset or empty means the automatic
+    # <DATA_DIR>/... place (service_path), so only a value that is set is checked.
+    auto_paths = set(managed_path_keys(service)) if service else set()
+    missing = [k for k in schema if k not in values and not (service and k in INJECTED_KEYS) and k not in auto_paths]
     if missing:
         errors.append(f"missing {', '.join(missing)}: in .env.example but not in .env (copy them over and set them)")
     for key, value in values.items():
@@ -2857,6 +2860,8 @@ def env_file_problems(env_path: Path, example: Path, service: str | None,
             continue  # compose_env sets it from the root .env, which wins over this file (root .env is checked)
         spec = schema.get(key, EnvKey(example="", rules=()))
         if not value:
+            if key in auto_paths:
+                continue
             if spec.required or key in required:
                 errors.append(f"{key} is empty: it must be set")
             elif spec.example:

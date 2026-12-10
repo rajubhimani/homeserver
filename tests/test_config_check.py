@@ -283,6 +283,20 @@ def test_check_config_checks_the_root_env_on_a_fresh_install(svc):
     assert hs.do_check_config([], "dev") == 1
 
 
+@pytest.mark.parametrize("env_line", ["", "# DATA_ROOT=../../service_data/data/app\n", "DATA_ROOT=\n"])
+def test_an_unset_data_root_is_fine_it_follows_data_dir(svc, env_line):
+    # Unset or empty: homeserver.py uses <DATA_DIR>/data/<svc> (docs/10-new-services.md "DATA_ROOT").
+    (svc / ".env.example").write_text(EXAMPLE + "DATA_ROOT=../../service_data/data/app\n")
+    (svc / ".env").write_text(GOOD + env_line)
+    assert hs.service_config_problems("app", "dev") == ([], [])
+
+
+def test_a_set_path_setting_is_still_checked(svc):
+    (svc / ".env.example").write_text(EXAMPLE + "# @check path-exists\nDATA_ROOT=../../service_data/data/app\n")
+    (svc / ".env").write_text(GOOD + "DATA_ROOT=/nowhere/at/all\n")
+    assert hs.service_config_problems("app", "dev")[0] == ["DATA_ROOT names a path that does not exist"]
+
+
 def test_domain_in_a_service_env_is_left_to_the_root_check(svc):
     # compose_env sets DOMAIN from the root .env, and it wins over the service's copy.
     (svc / ".env.example").write_text(EXAMPLE + "DOMAIN=yourdomain.com\n")
