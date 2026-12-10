@@ -15,7 +15,7 @@ uv run homeserver.py dev up open-webui     # starts open-terminal with it
 
 Everything lives in `services/open-webui/.env` (the `OPEN_TERMINAL_*` block): the API key, image tag and package lists. Open WebUI's `compose.yml` turns `OPEN_TERMINAL_URL` + `OPEN_TERMINAL_API_KEY` into `TERMINAL_SERVER_CONNECTIONS`, so the connection exists on first start with no clicking. The `open-terminal` container gets only the `OPEN_TERMINAL_*` values (an explicit `environment:` list, not `env_file`), so the model's shell can never read `WEBUI_SECRET_KEY`. Open WebUI's backend calls the terminal over the internal `homeserver` network (it reverse-proxies terminal requests), so the port is never exposed publicly and there is no subdomain.
 
-**`TERMINAL_SERVER_CONNECTIONS` is a persistent setting, and a saved value beats the environment variable.** Open WebUI writes every setting to its database (`config` table, key `terminal_server.connections`) the first time it sees it, with an empty `[]` if the variable was unset then. This stack hit exactly that (2026-10-18): the container had the variable, but the terminal never appeared in chats because the database still held `[]`. Two ways to fix or change it:
+**`MACHINE_CONNECTIONS`** is the current name; `TERMINAL_SERVER_CONNECTIONS`, used here until 2026-12-11, is still accepted as an alias ([env reference](https://docs.openwebui.com/reference/env-configuration#machine_connections)). **It is a persistent setting, and a saved value beats the environment variable.** Open WebUI writes every setting to its database (`config` table, key `machines.connections`; `terminal_server.connections` before v0.14, renamed on load; source: `backend/open_webui/config.py`) the first time it sees it, with an empty `[]` if the variable was unset then. This stack hit exactly that (2026-10-18): the container had the variable, but the terminal never appeared in chats because the database still held `[]`. Two ways to fix or change it:
 
 - **Admin Settings → Integrations → Open Terminal** (the *admin* page, not Settings → Integrations in your own user menu: that one is per-user and always shows "No terminal connections configured"). Add `http://open-terminal:8000`, bearer auth, the key from `.env`.
 - Or write the row directly while the container runs (it is read on each request, no restart needed):
@@ -26,7 +26,7 @@ import sqlite3, json, os, time
 db = sqlite3.connect('/app/backend/data/webui.db')
 conn = [{"id": "open-terminal", "name": "Open Terminal", "url": "http://open-terminal:8000",
          "auth_type": "bearer", "key": os.environ['KEY'], "enabled": True}]
-db.execute("update config set value=?, updated_at=? where key='terminal_server.connections'",
+db.execute("update config set value=?, updated_at=? where key='machines.connections'",
            (json.dumps(conn), int(time.time())))
 db.commit()
 PY

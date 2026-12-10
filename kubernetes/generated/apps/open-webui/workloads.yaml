@@ -210,10 +210,10 @@ spec:
         env:
         - name: ENABLE_SIGNUP
           value: $(ENABLE_SIGNUP)
+        - name: MACHINE_CONNECTIONS
+          value: '[{"id":"open-terminal","name":"Open Terminal","url":"$(OPEN_TERMINAL_URL)","auth_type":"bearer","key":"$(OPEN_TERMINAL_API_KEY)","enabled":true,"config":{"access_grants":[]}}]'
         - name: OLLAMA_BASE_URL
           value: $(OLLAMA_BASE_URL)
-        - name: TERMINAL_SERVER_CONNECTIONS
-          value: '[{"id":"open-terminal","name":"Open Terminal","url":"$(OPEN_TERMINAL_URL)","auth_type":"bearer","key":"$(OPEN_TERMINAL_API_KEY)","enabled":true,"config":{"access_grants":[]}}]'
         - name: WEBUI_SECRET_KEY
           value: $(WEBUI_SECRET_KEY)
         ports:
