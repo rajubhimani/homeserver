@@ -187,7 +187,9 @@ def hs():
 
 def host_path(svc: str, key: str) -> str:
     """A path setting from services/<svc>/.env, resolved the way homeserver.py hands it to Compose
-    (defaults follow DATA_DIR/MEDIA_DIR in the root .env)."""
+    (defaults follow DATA_DIR/MEDIA_DIR in the root .env, which must be set)."""
+    hs().require_path("DATA_DIR")
+    hs().require_path("MEDIA_DIR")
     p = hs().service_path(svc, key)
     if p is None:
         sys.exit(f"{svc}: {key} isn't set in services/{svc}/.env")
@@ -413,7 +415,7 @@ def apply_started(svc: str, env: str) -> None:
 def snapshot_dir(svc: str, ts: str | None) -> Path | None:
     """The service's newest regular Compose snapshot (timestamp-named folders
     only, as homeserver.py's restore picks them), or the one asked for."""
-    root = hs().BACKUP_ROOT / svc
+    root = hs().require_path("BACKUP_ROOT") / svc
     snaps = sorted(d.name for d in root.glob("*") if d.is_dir() and d.name[:8].isdigit()) if root.is_dir() else []
     if ts:
         if ts not in snaps and not (root / ts).is_dir():

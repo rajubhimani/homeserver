@@ -226,7 +226,7 @@ def preserve_existing(hs, svc: str, ts: str) -> Path | None:
     has_dir = folder.is_dir() and any(folder.iterdir())
     if not has_dir and not vols:
         return None
-    dest = hs.BACKUP_ROOT / svc / f"pre-k8s-{ts}"
+    dest = hs.require_path("BACKUP_ROOT") / svc / f"pre-k8s-{ts}"
     dest.mkdir(parents=True, exist_ok=True)
     if has_dir and not hs.BACKEND.tar_dir_to(folder, dest, f"service_data_{ts}.tar.gz"):
         sys.exit(f"{svc}: could not preserve {folder}: nothing was replaced")
@@ -272,7 +272,7 @@ def main() -> int:
         if r.get("skip"):
             continue
         svc, plan, info = r["svc"], r["plan"], r["info"]
-        snap = hs.BACKUP_ROOT / svc / f"k8s-{ts}"
+        snap = hs.require_path("BACKUP_ROOT") / svc / f"k8s-{ts}"
         snap.mkdir(parents=True, exist_ok=True)
         for fname, dest in plan["files"]:
             target = snap / dest

@@ -5,6 +5,8 @@ never creates it (or service_data/ above it) root-owned."""
 
 from __future__ import annotations
 
+import pytest
+
 import homeserver as hs
 
 
@@ -58,17 +60,17 @@ def test_up_creates_data_root_before_compose(fake, cli):
     assert folder.is_dir()
 
 
-def test_backup_root_default_when_unset_or_empty():
-    default = hs.DATA_DIR / "backup"
-    assert hs.backup_root_from({}) == default
-    assert hs.backup_root_from({"BACKUP_ROOT": "  "}) == default
+def test_backup_root_is_never_guessed():
+    # Set by the user or not at all (decided 2026-12-10): no fallback to DATA_DIR/backup.
+    assert hs.root_path({}, "BACKUP_ROOT") is None
+    assert hs.root_path({"BACKUP_ROOT": "  "}, "BACKUP_ROOT") is None
 
 
 def test_backup_root_absolute_relative_and_home(monkeypatch, tmp_path):
-    assert hs.backup_root_from({"BACKUP_ROOT": str(tmp_path / "bk")}) == tmp_path / "bk"
-    assert hs.backup_root_from({"BACKUP_ROOT": "../bk"}) == hs.BASE_DIR.parent / "bk"
+    assert hs.root_path({"BACKUP_ROOT": str(tmp_path / "bk")}, "BACKUP_ROOT") == tmp_path / "bk"
+    assert hs.root_path({"BACKUP_ROOT": "../bk"}, "BACKUP_ROOT") == hs.BASE_DIR.parent / "bk"
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert hs.backup_root_from({"BACKUP_ROOT": "~/bk"}) == tmp_path / "bk"
+    assert hs.root_path({"BACKUP_ROOT": "~/bk"}, "BACKUP_ROOT") == tmp_path / "bk"
 
 
 def test_snapshots_go_to_backup_root(fake, cli):
@@ -82,21 +84,13 @@ def test_snapshots_go_to_backup_root(fake, cli):
 
 # ── DATA_DIR / MEDIA_DIR (root .env) ──
 
-def test_root_path_default_absolute_relative_and_home(monkeypatch, tmp_path):
-    default = tmp_path / "default"
-    assert hs.root_path({}, "DATA_DIR", default) == default
-    assert hs.root_path({"DATA_DIR": " "}, "DATA_DIR", default) == default
-    assert hs.root_path({"DATA_DIR": str(tmp_path / "d")}, "DATA_DIR", default) == tmp_path / "d"
-    assert hs.root_path({"DATA_DIR": "../d"}, "DATA_DIR", default) == hs.BASE_DIR.parent / "d"
+def test_root_path_unset_absolute_relative_and_home(monkeypatch, tmp_path):
+    assert hs.root_path({}, "DATA_DIR") is None
+    assert hs.root_path({"DATA_DIR": " "}, "DATA_DIR") is None
+    assert hs.root_path({"DATA_DIR": str(tmp_path / "d")}, "DATA_DIR") == tmp_path / "d"
+    assert hs.root_path({"DATA_DIR": "../d"}, "DATA_DIR") == hs.BASE_DIR.parent / "d"
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert hs.root_path({"DATA_DIR": "~/d"}, "DATA_DIR", default) == tmp_path / "d"
-
-
-def test_empty_root_env_keeps_todays_layout():
-    # A fresh clone (no DATA_DIR/MEDIA_DIR) must behave exactly as before they existed.
-    data = hs.root_path({}, "DATA_DIR", hs.LEGACY_DATA_DIR)
-    assert data == hs.BASE_DIR / "service_data"
-    assert hs.root_path({}, "MEDIA_DIR", data / "media") == hs.BASE_DIR / "service_data" / "media"
+    assert hs.root_path({"DATA_DIR": "~/d"}, "DATA_DIR") == tmp_path / "d"
 
 
 def test_env_example_defaults_follow_data_dir_and_media_dir(fake):
@@ -155,3 +149,66 @@ def test_host_mounts_from_fstab(fake, monkeypatch, tmp_path):
 def test_host_mounts_empty_on_a_single_disk(fake, monkeypatch):
     monkeypatch.setattr(hs, "fstab_mountpoints", lambda: [])
     assert hs.host_mounts() == ([], [])
+
+
+# ── no guessed paths: DATA_DIR, MEDIA_DIR and BACKUP_ROOT are set by the user (decided 2026-12-10) ──
+# A missing root .env once sent restore-host-config to the repo's service_data/, where it reported "no snapshot"
+# instead of "location unknown". Nothing is guessed now: a command that needs an unset path stops and names it.
+
+PATHS = ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT")
+
+
+def unset(monkeypatch, *keys):
+    for k in keys:
+        monkeypatch.setattr(hs, k, None)
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_a_data_command_refuses_to_run_without_each_path(fake, cli, monkeypatch, capsys, key):
+    unset(monkeypatch, key)
+    assert cli("prod", "up", "firefly") == 1
+    assert key in capsys.readouterr().out
+    assert not [e for e in fake.events if e[0] == "up"], "nothing started"
+
+
+def test_the_error_names_every_missing_path_and_the_way_back(fake, cli, monkeypatch, capsys):
+    unset(monkeypatch, *PATHS)
+    assert cli("prod", "backup", "running") == 1
+    out = capsys.readouterr().out
+    assert all(k in out for k in PATHS)
+    assert "restore-host-config --from" in out
+
+
+def test_commands_that_touch_no_data_still_work_without_paths(fake, monkeypatch):
+    unset(monkeypatch, *PATHS)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "list", "up"])
+    assert hs.main() == 0
+
+
+def test_paths_reports_what_is_not_set(fake, monkeypatch, capsys):
+    unset(monkeypatch, "MEDIA_DIR")
+    monkeypatch.setattr(hs, "host_mounts", lambda: ([], []))
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "paths"])
+    assert hs.main() == 1
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("MEDIA_DIR"))
+    assert "not set" in line
+
+
+def test_paths_mounts_refuses_without_paths(fake, monkeypatch):
+    # make host-setup asks this for the drives; an empty answer would silently skip the boot ordering.
+    unset(monkeypatch, "DATA_DIR")
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "paths", "--mounts", "data"])
+    assert hs.main() == 1
+
+
+def test_archive_refuses_without_paths(fake, monkeypatch, tmp_path):
+    unset(monkeypatch, "BACKUP_ROOT")
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "archive", str(tmp_path)])
+    assert hs.main() == 1
+
+
+def test_require_path_stops_a_tool_that_needs_an_unset_one(monkeypatch):
+    # kubernetes/cluster.py and to_docker.py read BACKUP_ROOT through this.
+    unset(monkeypatch, "BACKUP_ROOT")
+    with pytest.raises(SystemExit, match="BACKUP_ROOT"):
+        hs.require_path("BACKUP_ROOT")

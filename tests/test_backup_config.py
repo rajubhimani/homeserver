@@ -119,7 +119,7 @@ def test_a_failed_config_archive_fails_the_snapshot(fake, cli, repo, monkeypatch
     seed(fake, svc)
     clock(monkeypatch)
     repo(f"services/{svc}/.env", "APP_KEY=one")
-    monkeypatch.setattr(hs, "write_config_archive", lambda files, dest_dir, archive_name: False)
+    monkeypatch.setattr(hs, "write_config_archive", lambda *a, **k: False)
     assert cli("prod", "backup", svc) == 1
     assert not hs.list_snapshots(svc)
     assert (hs.BACKUP_ROOT / svc / f"failed-{STAMPS[0]}").is_dir()
@@ -243,7 +243,7 @@ def test_a_failed_host_snapshot_fails_the_run(fake, cli, repo, monkeypatch):
     svc = daily()
     seed(fake, svc)
     repo(".env", "DOMAIN=example.org")
-    monkeypatch.setattr(hs, "write_config_archive", lambda files, dest_dir, archive_name: False)
+    monkeypatch.setattr(hs, "write_config_archive", lambda *a, **k: False)
     assert cli("prod", "backup", svc) == 1
 
 
@@ -293,3 +293,162 @@ def test_config_files_are_the_ignored_files_not_folders(tmp_path, monkeypatch):
     monkeypatch.setattr(hs, "BASE_DIR", root)
     monkeypatch.setattr(hs, "CONFIG_ROOT", root)
     assert hs.config_files() == [Path(".env"), Path("services/a/.env")]
+
+
+# ── a config archive is never a volume ──
+
+
+def test_backup_and_up_never_turn_a_config_archive_into_a_volume(fake, cli, repo, monkeypatch):
+    # 'backup' is down + snapshot + up, and up's restore_lost_state restores every volume the newest snapshot holds
+    # that Docker lacks. It read config_<ts>.tar.gz as a missing volume "config", created it and unpacked the .env
+    # into it (found on the live Firefly, 2026-12-10).
+    svc = daily()
+    seed(fake, svc)
+    repo(f"services/{svc}/.env", "APP_KEY=one")
+    assert cli("prod", "backup", svc) == 0
+    assert cli("prod", "up", svc) == 0
+    assert fake.volumes == {f"{svc}_data"}
+
+
+def test_volume_archives_skip_data_folder_and_config(tmp_path):
+    for name in ("app_db_20260101-000000.tar.gz", "app_cache.tar.gz", "service_data_20260101-000000.tar.gz",
+                 "config_20260101-000000.tar.gz", "app_shareddb_x.sql.gz"):
+        (tmp_path / name).write_bytes(b"x")
+    assert [(v, f.name) for v, f in hs.volume_archives(tmp_path)] == [
+        ("app_cache", "app_cache.tar.gz"), ("app_db", "app_db_20260101-000000.tar.gz")]
+
+
+def test_down_reports_a_compose_down_that_failed(fake, cli, repo, monkeypatch):
+    # It printed "stopped" and returned True whatever compose said, so restore went on to overwrite the volumes
+    # of a database that was still running.
+    svc = daily()
+    seed(fake, svc)
+    monkeypatch.setattr(fake, "compose_down", lambda files, env, profile: False)
+    assert hs.do_down(svc, "prod", None) is False
+    assert not hs.list_snapshots(svc), "no 'safety' snapshot of a service that is still running"
+
+
+def test_restore_stops_when_the_service_cannot_be_stopped(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(fake, "compose_down", lambda files, env_name, profile: False)
+    fake.events.clear()
+    assert cli("prod", "restore", svc) == 1
+    assert not [e for e in fake.events if e[0] == "untar_volume"], "nothing overwritten under a running service"
+
+
+def test_with_config_still_replaces_only_after_the_safety_snapshot(fake, cli, repo, monkeypatch):
+    # The safety snapshot must hold the config as it was before the restore replaced it.
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.write_text("APP_KEY=two")
+    assert cli("prod", "restore", svc, "--with-config") == 0
+    assert env.read_text() == "APP_KEY=one"
+    safety = hs.list_snapshots(svc)[-1]
+    assert members(config_archive(safety)) == {f"services/{svc}/.env": "APP_KEY=two"}
+
+
+def test_with_config_does_not_also_say_to_rerun_with_it(fake, cli, repo, monkeypatch, capsys):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.write_text("APP_KEY=two")
+    assert cli("prod", "restore", svc, "--with-config") == 0
+    assert "run the restore again with --with-config" not in capsys.readouterr().out
+
+
+# ── a config file gone since the last snapshot ──
+
+
+def test_a_config_file_gone_since_the_last_snapshot_is_carried_forward(fake, cli, repo, monkeypatch, capsys):
+    # Found live (2026-12-10): a snapshot taken while Firefly's .env was missing held no config, became the newest,
+    # and plain 'restore' then reported success without bringing the .env back. Five nightly runs would have pruned
+    # every snapshot that still had it.
+    svc = daily()
+    seed(fake, svc)
+    clock(monkeypatch)
+    env = repo(f"services/{svc}/.env", "APP_KEY=one")
+    sync = repo(f"services/{svc}/sync.env", "TOKEN=old")
+    assert cli("prod", "backup", svc) == 0
+    env.unlink()
+    sync.write_text("TOKEN=new")
+    capsys.readouterr()
+    assert cli("prod", "backup", svc) == 0
+    newest = hs.list_snapshots(svc)[-1]
+    assert members(config_archive(newest)) == {f"services/{svc}/.env": "APP_KEY=one",
+                                               f"services/{svc}/sync.env": "TOKEN=new"}
+    out = capsys.readouterr().out
+    assert f"services/{svc}/.env" in out and "missing" in out, "a lost .env is worth a warning"
+
+
+def test_restore_from_the_newest_snapshot_brings_back_a_file_lost_before_it(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    env.unlink()
+    assert cli("prod", "backup", svc) == 0
+    assert cli("prod", "restore", svc) == 0
+    assert env.read_text() == "APP_KEY=one"
+
+
+def test_carry_forward_looks_past_snapshots_without_config(fake, cli, repo, monkeypatch):
+    # Snapshots from before config archives existed sit between; the newest one that has config is the source.
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    assert cli("prod", "backup", svc) == 0
+    config_archive(hs.list_snapshots(svc)[-1]).unlink()
+    env.unlink()
+    assert cli("prod", "backup", svc) == 0
+    assert members(config_archive(hs.list_snapshots(svc)[-1])) == {f"services/{svc}/.env": "APP_KEY=one"}
+
+
+def test_backup_fails_when_the_service_does_not_come_back(fake, cli, repo, monkeypatch):
+    # Found live: with Firefly's .env gone the snapshot worked, the restart didn't, and backup still exited 0, so the
+    # nightly timer would not have alerted on a service it left stopped.
+    svc = daily()
+    seed(fake, svc)
+    monkeypatch.setattr(fake, "compose_up", lambda *a, **k: (False, "env file .env not found"))
+    assert cli("prod", "backup", svc) == 1
+    assert hs.list_snapshots(svc), "the snapshot itself is still kept"
+
+
+def test_restore_fails_when_the_service_does_not_come_back(fake, cli, repo, monkeypatch):
+    svc, env = backed_up(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(fake, "compose_up", lambda *a, **k: (False, "env file .env not found"))
+    assert cli("prod", "restore", svc) == 1
+
+
+
+# ── restore-host-config without the root .env ──
+
+
+def host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch):
+    svc = daily()
+    seed(fake, svc)
+    env = repo(".env", "DOMAIN=example.org")
+    assert cli("prod", "backup", svc) == 0
+    env.unlink()
+    backups = hs.BACKUP_ROOT
+    for k in ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT"):  # what a lost root .env means: no path is known
+        monkeypatch.setattr(hs, k, None)
+    return env, backups
+
+
+def test_restore_host_config_without_the_root_env_asks_for_from(fake, cli, repo, monkeypatch, capsys):
+    host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config"])
+    assert hs.main() == 1
+    assert "--from" in capsys.readouterr().out
+
+
+def test_restore_host_config_from_a_backup_folder(fake, cli, repo, monkeypatch):
+    env, backups = host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--from", str(backups)])
+    assert hs.main() == 0
+    assert env.read_text() == "DOMAIN=example.org"
+
+
+def test_restore_host_config_from_the_host_folder_itself(fake, cli, repo, monkeypatch):
+    env, backups = host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--from", str(backups / "_host")])
+    assert hs.main() == 0
+    assert env.read_text() == "DOMAIN=example.org"
+
+
+def test_restore_host_config_from_a_folder_without_host_snapshots(fake, cli, repo, monkeypatch, tmp_path):
+    host_snapshot_then_lose_root_env(fake, cli, repo, monkeypatch)
+    monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "restore-host-config", "--from", str(tmp_path / "nothing")])
+    assert hs.main() == 1

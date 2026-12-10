@@ -109,6 +109,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -128,12 +129,11 @@ BASE_DIR = Path(__file__).resolve().parent
 # services/<name>/, one level deeper than the repo root — keeps the root
 # itself to just this script, service_data/, docker/, kubernetes/, and docs.
 SERVICES_DIR = BASE_DIR / "services"
-# DATA_DIR (root .env; default <repo>/service_data) holds everything a service keeps:
+# DATA_DIR (root .env, required) holds everything a service keeps:
 #   data/<service>/                       live data, bind-mounted into containers (snapshotted)
 #   cache/<service>/                      regenerable (never snapshotted)
-#   backup/<service>/<YYYYMMDD-HHMMSS>/   timestamped snapshots (BACKUP_ROOT can move them)
 #   db_dump/<service>/<YYYYMMDD-HHMMSS>/  logical dumps for 'dump'/'migrate'
-# MEDIA_DIR (root .env; default DATA_DIR/media) holds the big media folders: media/<service>/.
+# MEDIA_DIR (root .env, required) holds the big media folders: <service>/. BACKUP_ROOT (required) the snapshots.
 # Set below, once the root .env is read.
 LEGACY_DATA_DIR = BASE_DIR / "service_data"  # what every .env.example's ../../service_data/... means
 
@@ -229,16 +229,21 @@ def load_services_json(path: Path) -> dict:
 _ROOT_ENV = load_env_file(BASE_DIR / ".env")
 
 
-def root_path(root_env: dict[str, str], key: str, default: Path) -> Path:
-    """A folder from the root .env: absolute, ~, or relative to this repo. Unset or empty = default."""
+def root_path(root_env: dict[str, str], key: str) -> Path | None:
+    """A folder from the root .env: absolute, ~, or relative to this repo. Unset or empty = None: never guessed."""
     val = root_env.get(key, "").strip()
-    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val))) if val else default
+    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val))) if val else None
 
 
-DATA_DIR = root_path(_ROOT_ENV, "DATA_DIR", LEGACY_DATA_DIR)
-MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR", DATA_DIR / "media")
-SERVICE_DATA_ROOT = DATA_DIR / "data"
-DB_DUMP_ROOT = DATA_DIR / "db_dump"
+# Where data, media and snapshots live: set by the user in the root .env, each one, or not at all (decided
+# 2026-12-10). A guessed default once sent restore-host-config to the repo's service_data/ when the root .env was
+# missing, where it reported "no snapshot" instead of "location unknown". None until set; every command that
+# touches data checks paths_ready() first, and other tools use require_path().
+PATH_KEYS = ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT")
+DATA_DIR = root_path(_ROOT_ENV, "DATA_DIR")
+MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR")
+SERVICE_DATA_ROOT = DATA_DIR / "data" if DATA_DIR else None
+DB_DUMP_ROOT = DATA_DIR / "db_dump" if DATA_DIR else None
 
 DOMAIN = _ROOT_ENV.get("DOMAIN", "yourdomain.com")
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
@@ -280,15 +285,31 @@ BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 # reset-backup-<ts> folders (each reset's verified pre-wipe snapshot) to keep
 # per service; they never count against BACKUP_RETENTION. -1 = unlimited.
 RESET_BACKUP_RETENTION = int(_ROOT_ENV.get("RESET_BACKUP_RETENTION", "5"))
-# BACKUP_ROOT in the root .env moves every service's snapshots
-# (<BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*) off the default
-# DATA_DIR/backup/: absolute, ~, or relative to this repo. Unset or empty
-# keeps the default.
-def backup_root_from(root_env: dict[str, str]) -> Path:
-    return root_path(root_env, "BACKUP_ROOT", DATA_DIR / "backup")
+# Every service's snapshots: <BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*, and _host/.
+BACKUP_ROOT = root_path(_ROOT_ENV, "BACKUP_ROOT")
 
 
-BACKUP_ROOT = backup_root_from(_ROOT_ENV)
+def missing_paths() -> list[str]:
+    return [k for k in PATH_KEYS if globals()[k] is None]
+
+
+def paths_ready() -> bool:
+    """True when DATA_DIR, MEDIA_DIR and BACKUP_ROOT are all set; otherwise say which aren't, and how to get the
+    root .env back if it was lost."""
+    missing = missing_paths()
+    if missing:
+        error(f"{', '.join(missing)} not set in the root .env ({BASE_DIR / '.env'}): nothing is guessed")
+        error("  set them there (see .env.example), or, if the .env was lost, bring it back from a backup:")
+        error("  uv run homeserver.py restore-host-config --from <the folder your snapshots are in>")
+    return not missing
+
+
+def require_path(key: str) -> Path:
+    """DATA_DIR, MEDIA_DIR or BACKUP_ROOT for a tool outside main() (kubernetes/): stops when it isn't set."""
+    val = globals()[key]
+    if val is None:
+        sys.exit(f"{key} is not set in the root .env ({BASE_DIR / '.env'}): set it (see .env.example)")
+    return val
 # Config in snapshots: the git-ignored files of the repo under CONFIG_ROOT. A service's snapshot carries those under
 # services/<service>/; the rest (root .env, kubernetes/.env, ...) goes in <BACKUP_ROOT>/_host/<ts>/. Unencrypted for
 # now (decided 2026-12-09): archives are mode 600 in 700 folders. The host fixes' saved originals
@@ -2173,10 +2194,14 @@ def list_snapshots(service: str) -> list[Path]:
     recent snapshots first (found 2026-10-02). Such folders are left alone:
     never restored by default, never pruned; restore one explicitly with
     --snapshot <name>."""
-    svc_dir = BACKUP_ROOT / service
-    if not svc_dir.is_dir():
+    return snapshot_dirs(BACKUP_ROOT / service)
+
+
+def snapshot_dirs(folder: Path) -> list[Path]:
+    """The timestamp-named snapshot folders in one service's backup folder, oldest first."""
+    if not folder.is_dir():
         return []
-    return sorted(p for p in svc_dir.iterdir() if p.is_dir() and SNAPSHOT_NAME.match(p.name))
+    return sorted(p for p in folder.iterdir() if p.is_dir() and SNAPSHOT_NAME.match(p.name))
 
 
 RESET_BACKUP_NAME = re.compile(r"^reset-backup-\d{8}-\d{6}$")
@@ -2260,11 +2285,14 @@ def backup_service(service: str) -> bool:
             failed.append("service_data")
 
     # Its git-ignored config (.env, ...): without it the data may be unreadable (Firefly's APP_KEY).
+    # A file gone since the last snapshot keeps that snapshot's copy (carried_config).
     config = service_config_files(service)
-    if config:
+    carried = carried_config(service, config)
+    if config or carried:
         fname = f"config_{ts}.tar.gz"
-        if write_config_archive(config, snap_dir, fname):
-            success(f"  config ({', '.join(str(p) for p in config)}) -> {snap_dir}/{fname}")
+        if write_config_archive(config, snap_dir, fname, carried=carried):
+            names = [str(p) for p in config] + [f"{n} (carried)" for n in sorted(carried)]
+            success(f"  config ({', '.join(names)}) -> {snap_dir}/{fname}")
         else:
             failed.append("config")
 
@@ -2307,6 +2335,23 @@ def do_snapshots(service: str) -> None:
 # ── Config in snapshots ──────────────────────────────────────────────
 
 CONFIG_ARCHIVE_PREFIX = "config_"
+ARCHIVE_TS_SUFFIX = re.compile(r"_\d{8}-\d{6}$")
+
+
+def volume_archives(snap: Path) -> list[tuple[str, Path]]:
+    """(volume name, archive) for each named-volume archive in a snapshot folder. The one place that tells a
+    volume archive from the others: service_data_<ts> (the data folder) and config_<ts> (repo files) are not
+    volumes. Two copies of this rule drifted once: up's restore_lost_state turned config_<ts>.tar.gz into a
+    volume named "config" (2026-12-10). Names end in _<YYYYMMDD-HHMMSS>, stripped from the file name, never
+    taken from the folder's name (a renamed reset-backup-<ts> folder would restore into "<vol>_<ts>"); older
+    snapshots have no suffix, and both forms work."""
+    out = []
+    for f in sorted(snap.glob("*.tar.gz")):
+        base = ARCHIVE_TS_SUFFIX.sub("", f.name[: -len(".tar.gz")])
+        if base == "service_data" or f.name.startswith(CONFIG_ARCHIVE_PREFIX):
+            continue
+        out.append((base, f))
+    return out
 
 
 def config_files() -> list[Path]:
@@ -2340,20 +2385,21 @@ def host_config_files() -> list[Path]:
     return [p for p in config_files() if p.parts[:1] != ("services",)]
 
 
-def _write_tar(entries: list[tuple[Path, str]], dest: Path) -> bool:
-    """Tar (source file, name in the archive) pairs into dest, mode 600. Written as <dest>.part, read back and
+def _write_tar(entries: list[tuple[str, bytes]], dest: Path) -> bool:
+    """Tar (name in the archive, contents) pairs into dest, mode 600. Written as <dest>.part, read back and
     checked, then renamed, like the volume archives: a file under its real name is always complete."""
     part = dest.with_name(f"{dest.name}.part")
     try:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as fh, tarfile.open(fileobj=fh, mode="w:gz") as tar:
-            for src, name in entries:
-                tar.add(src, arcname=name, recursive=False)
+            for name, data in entries:
+                member = tarfile.TarInfo(name)
+                member.size, member.mode, member.mtime = len(data), 0o600, int(time.time())
+                tar.addfile(member, io.BytesIO(data))
         with tarfile.open(part) as tar:
             names = sorted(m.name for m in tar.getmembers())
-        if names != sorted(name for _, name in entries):
+        if names != sorted(name for name, _ in entries):
             raise tarfile.TarError(f"archive holds {names}")
-        part.chmod(0o600)
         part.rename(dest)
         return True
     except (OSError, tarfile.TarError) as exc:
@@ -2362,9 +2408,42 @@ def _write_tar(entries: list[tuple[Path, str]], dest: Path) -> bool:
         return False
 
 
-def write_config_archive(files: list[Path], dest_dir: Path, archive_name: str) -> bool:
-    """Tar config files (relative to CONFIG_ROOT, kept as their archive names) into dest_dir/archive_name."""
-    return _write_tar([(CONFIG_ROOT / p, str(p)) for p in files], dest_dir / archive_name)
+def write_config_archive(files: list[Path], dest_dir: Path, archive_name: str,
+                         carried: dict[str, bytes] | None = None) -> bool:
+    """Tar config files (relative to CONFIG_ROOT, kept as their archive names) into dest_dir/archive_name, plus
+    carried: copies of files that are gone now, taken from an earlier snapshot (carried_config)."""
+    entries = [(str(p), (CONFIG_ROOT / p).read_bytes()) for p in files] + sorted((carried or {}).items())
+    return _write_tar(entries, dest_dir / archive_name)
+
+
+def archive_members(archive: Path) -> dict[str, bytes]:
+    """Name -> contents of each plain file in a tar.gz."""
+    with tarfile.open(archive) as tar:
+        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+
+
+def carried_config(service: str, present: list[Path]) -> dict[str, bytes]:
+    """Config files the newest snapshot that has config held and that are gone now, with that snapshot's
+    contents. A snapshot taken while a .env was missing would otherwise hold no copy, become the newest, and make
+    plain 'restore' skip the .env, and retention would prune every snapshot that still had it (Firefly, live,
+    2026-12-10). So each snapshot carries the last copy forward, with a warning, until the file is back."""
+    have = {str(p) for p in present}
+    for snap in reversed(list_snapshots(service)):
+        archive = next(snap.glob("config_*.tar.gz"), None)
+        if archive is None:
+            continue  # from before config archives: look further back
+        try:
+            gone = {n: d for n, d in archive_members(archive).items() if n not in have}
+        except (OSError, tarfile.TarError) as exc:
+            warn(f"  couldn't read {archive} to carry missing config forward: {exc}")
+            return {}
+        for name in sorted(gone):
+            warn(f"  {name} is missing: keeping the copy from snapshot {snap.name} in this one")
+        if gone:
+            warn(f"  (put it back with: restore {service}; if you removed it on purpose, it is carried along until"
+                 " no snapshot has it)")
+        return gone
+    return {}
 
 
 def _contents_digest(pairs: list[tuple[str, bytes]]) -> str:
@@ -2378,10 +2457,7 @@ def _snapshot_digest(snap: Path) -> str | None:
     pairs: list[tuple[str, bytes]] = []
     try:
         for archive in sorted(snap.glob("*.tar.gz")):
-            with tarfile.open(archive) as tar:
-                for m in tar.getmembers():
-                    if m.isfile():
-                        pairs.append((m.name, tar.extractfile(m).read()))
+            pairs.extend(archive_members(archive).items())
     except (OSError, tarfile.TarError):
         return None  # unreadable: never "unchanged", so a fresh snapshot is written
     return _contents_digest(pairs)
@@ -2462,18 +2538,31 @@ def restore_config_archive(archive: Path, overwrite: bool) -> bool:
     return True
 
 
-def do_restore_host_config(snapshot: str | None, overwrite: bool) -> int:
-    """`restore-host-config [--snapshot <ts>] [--with-config]`: put the root .env (and other non-service config)
-    back from <BACKUP_ROOT>/_host/."""
+def do_restore_host_config(snapshot: str | None, overwrite: bool, from_dir: str | None = None) -> int:
+    """`restore-host-config [--from <folder>] [--snapshot <ts>] [--with-config]`: put the root .env (and other
+    non-service config) back from <BACKUP_ROOT>/_host/. The root .env is what says where BACKUP_ROOT is, so
+    when it is the file that was lost, --from names the folder the snapshots are in (or its _host/ itself)."""
+    if from_dir:
+        base = Path(from_dir).expanduser()
+        host_dir = base / HOST_SNAPSHOT if (base / HOST_SNAPSHOT).is_dir() else base
+        if host_dir.name != HOST_SNAPSHOT or not host_dir.is_dir():
+            error(f"No {HOST_SNAPSHOT}/ folder in {base} (give the folder that holds your snapshots, e.g. <BACKUP_ROOT>)")
+            return 1
+    elif BACKUP_ROOT is None:
+        error("BACKUP_ROOT is not set (root .env missing?), so the host config snapshots can't be found")
+        error("  name the folder your snapshots are in: uv run homeserver.py restore-host-config --from <folder>")
+        return 1
+    else:
+        host_dir = BACKUP_ROOT / HOST_SNAPSHOT
     if snapshot:
-        snap = BACKUP_ROOT / HOST_SNAPSHOT / snapshot
+        snap = host_dir / snapshot
         if not snap.is_dir():
-            error(f"Host config snapshot '{snapshot}' not found in {BACKUP_ROOT / HOST_SNAPSHOT}/")
+            error(f"Host config snapshot '{snapshot}' not found in {host_dir}/")
             return 1
     else:
-        snaps = list_snapshots(HOST_SNAPSHOT)
+        snaps = snapshot_dirs(host_dir)
         if not snaps:
-            error(f"No host config snapshot in {BACKUP_ROOT / HOST_SNAPSHOT}/ (any 'backup' run writes one)")
+            error(f"No host config snapshot in {host_dir}/ (any 'backup' run writes one)")
             return 1
         snap = snaps[-1]
     info(f"Restoring host config from {snap}/...")
@@ -2591,7 +2680,12 @@ def host_mounts() -> tuple[list[str], list[str]]:
 
 
 def do_paths(argv: list[str]) -> int:
-    """'paths': where the data goes. 'paths --mounts data|media': the fstab mount points, space-separated."""
+    """'paths': where the data goes. 'paths --mounts data|media': the fstab mount points, space-separated.
+    Exits 1 while any of DATA_DIR/MEDIA_DIR/BACKUP_ROOT is unset (make host-setup must not skip the drives)."""
+    if missing_paths():
+        for key in PATH_KEYS:
+            print(f"{key:<12} {globals()[key] or 'not set'}")
+        return 0 if paths_ready() else 1
     if "--mounts" in argv:
         which = argv[argv.index("--mounts") + 1] if argv.index("--mounts") + 1 < len(argv) else ""
         if which not in ("data", "media"):
@@ -2655,10 +2749,8 @@ def restore_lost_state(service: str) -> None:
     if not snaps:
         return
     latest = snaps[-1]
-    ts_suffix = re.compile(r"_\d{8}-\d{6}$")
-    for f in sorted(latest.glob("*.tar.gz")):
-        base = ts_suffix.sub("", f.name[: -len(".tar.gz")])
-        if base == "service_data" or BACKEND.volume_exists(base):
+    for base, f in volume_archives(latest):
+        if BACKEND.volume_exists(base):
             continue
         info(f"{service}: volume {base} is missing but snapshot {latest.name} holds it — restoring it before starting (pass --fresh to start blank instead)...")
         BACKEND.volume_create(base)
@@ -2839,7 +2931,11 @@ def do_down(service: str, env: str, profile: str | None, no_backup: bool = False
         info(f"Stopping {service} --profile {profile}...")
     else:
         info(f"Stopping {service}...")
-    BACKEND.compose_down(files, cenv, profile)
+    if not BACKEND.compose_down(files, cenv, profile):
+        # It used to report "stopped" anyway, so restore went on to overwrite the volumes of a still-running
+        # database.
+        error(f"{service}: docker compose down failed — it may still be running; no snapshot taken")
+        return False
 
     success(f"{service} stopped")
 
@@ -2929,8 +3025,10 @@ def do_backup(service: str, env: str, profile: str | None) -> bool:
         return False
 
     ok = do_down(service, env, profile, no_backup=False, force_snapshot=True)
-    if was_running:
-        do_up(service, env, profile)
+    # A service the backup stopped and couldn't start again is a failure too: the nightly timer alerts on it.
+    if was_running and not do_up(service, env, profile):
+        error(f"  {service} was snapshotted but did not start again")
+        ok = False
 
     return ok
 
@@ -2966,38 +3064,27 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
 
     info(f"Restoring {service} from snapshot {backup_dir.name}...")
     ok = True
-    # Archive names end in _<YYYYMMDD-HHMMSS> (the moment they were taken).
-    # Strip that from the file name itself, not "_<folder name>": a snapshot
-    # folder renamed to keep it out of pruning (e.g. pre-fresh-install-<ts>)
-    # would otherwise restore into volumes named "<vol>_<ts>".
-    ts_suffix_re = re.compile(r"_\d{8}-\d{6}$")
-    for f in sorted(backup_dir.glob("*.tar.gz")):
-        if f.name.startswith(CONFIG_ARCHIVE_PREFIX):
-            continue  # files in the repo, not a volume: restored below
-        base = f.name[: -len(".tar.gz")]
-        # Newer snapshots suffix the filename with the timestamp too (e.g.
-        # 'service_data_20260730-071152.tar.gz') — strip it to recover the
-        # plain name. Older snapshots (pre-dating this) have no suffix, so
-        # this is a no-op for them — both forms restore correctly.
-        base = ts_suffix_re.sub("", base)
-        if base == "service_data":
-            service_data_dir = data_root_for(service)
-            if BACKEND.untar_into_dir(f, service_data_dir):
-                success(f"  restored service_data for {service}")
-            else:
-                error(f"  failed to restore service_data for {service}")
-                ok = False
+    # The data folder: service_data_<ts>.tar.gz, or service_data.tar.gz in snapshots from before the suffix.
+    data_archive = next((f for f in sorted(backup_dir.glob("service_data*.tar.gz"))
+                         if ARCHIVE_TS_SUFFIX.sub("", f.name[: -len(".tar.gz")]) == "service_data"), None)
+    if data_archive:
+        if BACKEND.untar_into_dir(data_archive, data_root_for(service)):
+            success(f"  restored service_data for {service}")
         else:
-            if not BACKEND.volume_exists(base):
-                BACKEND.volume_create(base)
-            if BACKEND.untar_into_volume(base, f):
-                success(f"  restored volume {base}")
-            else:
-                error(f"  failed to restore volume {base}")
-                ok = False
+            error(f"  failed to restore service_data for {service}")
+            ok = False
+    for base, f in volume_archives(backup_dir):
+        if not BACKEND.volume_exists(base):
+            BACKEND.volume_create(base)
+        if BACKEND.untar_into_volume(base, f):
+            success(f"  restored volume {base}")
+        else:
+            error(f"  failed to restore volume {base}")
+            ok = False
 
     # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
-    # pre-upgrade-...) no longer matches the timestamp in the file name.
+    # pre-upgrade-...) no longer matches the timestamp in the file name. Restored after the safety snapshot, so
+    # with --with-config that snapshot holds the copies about to be replaced.
     config = next(backup_dir.glob("config_*.tar.gz"), None)
     if config and not restore_config_archive(config, overwrite=with_config):
         ok = False
@@ -3011,8 +3098,9 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
 
     # Mirror do_backup: put the service back the way it was found, so
     # 'restore' never leaves something the caller didn't ask to stop.
-    if was_running:
-        do_up(service, env, profile)
+    if was_running and not do_up(service, env, profile):
+        error(f"  {service} was restored but did not start again")
+        ok = False
 
     return ok
 
@@ -3801,7 +3889,7 @@ def show_help() -> None:
     print("    python homeserver.py list up | list down                        list only running / only stopped services")
     print("    python homeserver.py status (or ps)                             list every service + every group (tier by tier, marking which are running)")
     print("    python homeserver.py fix-network [--yes]                        recreate any running container detached from the 'homeserver' network")
-    print("    python homeserver.py restore-host-config [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
+    print("    python homeserver.py restore-host-config [--from <dir>] [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
     print()
     print(f"  {BOLD}Environments:{RESET}")
     print("    dev    ports on all interfaces (direct access)")
@@ -4038,6 +4126,8 @@ def main() -> int:
         if len(argv) < 2:
             error("usage: homeserver.py archive <destination-folder>")
             return 1
+        if not paths_ready():
+            return 1
         return do_archive(argv[1])
 
     if argv and argv[0] == "paths":
@@ -4048,7 +4138,8 @@ def main() -> int:
 
     if argv and argv[0] == "restore-host-config":
         snap_arg = argv[argv.index("--snapshot") + 1] if "--snapshot" in argv[:-1] else None
-        return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv)
+        from_arg = argv[argv.index("--from") + 1] if "--from" in argv[:-1] else None
+        return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv, from_dir=from_arg)
 
     if len(argv) < 3:
         show_help()
@@ -4061,6 +4152,8 @@ def main() -> int:
     if env in ("help", "--help", "-h"):
         show_help()
         return 0
+    if env in ("dev", "prod") and not paths_ready():
+        return 1
     if env not in ("dev", "prod"):
         error(f"Unknown env '{env}' — use dev or prod")
         show_help()

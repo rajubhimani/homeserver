@@ -531,7 +531,7 @@ After reimporting, open Docker Desktop → **Settings → Resources → Advanced
 
 ## Nightly backup
 
-`sudo bash docker/host-boot-safety.sh` (item 7) installs `homeserver-nightly-backup.timer`: **every night at 03:00** it runs `homeserver.py prod backup running --no-wg`, which stops each running service for a few seconds, snapshots it into `service_data/backup/<service>/<timestamp>/` on the HDD (or `<BACKUP_ROOT>/<service>/...` when `BACKUP_ROOT` is set in the root `.env`) (the newest `BACKUP_RETENTION`, 5, are kept) and starts it again. A full run is a couple of GB. A night the machine was off runs at the next boot (`Persistent=true`). A failure sends an ntfy alert (same path as the mount watch) and is in the journal.
+`sudo bash docker/host-boot-safety.sh` (item 7) installs `homeserver-nightly-backup.timer`: **every night at 03:00** it runs `homeserver.py prod backup running --no-wg`, which stops each running service for a few seconds, snapshots it into `<BACKUP_ROOT>/<service>/<timestamp>/` (`BACKUP_ROOT` from the root `.env`) (the newest `BACKUP_RETENTION`, 5, are kept) and starts it again. A full run is a couple of GB. A night the machine was off runs at the next boot (`Persistent=true`). A failure sends an ntfy alert (same path as the mount watch) and is in the journal.
 
 **A failed snapshot.** If any part of a snapshot fails (a volume, the data folder or the database dump), the command exits non-zero, which triggers that alert. The folder is renamed `<service>/failed-<timestamp>/` so you can look at it, and `restore`, `reset` and the automatic restore never use it. No older snapshot is pruned that night, so a run of bad nights can't push out the good ones. Delete `failed-*` folders by hand once you know why. Each archive is written as `<name>.part`, checked with `gzip -t` and only then given its real name, so a file with a real name is always complete. `restore` and `migrate` stop if their safety snapshot of the running service fails, and leave it running as it was.
 
@@ -543,7 +543,7 @@ Data without its config can be useless: Firefly's `APP_KEY` in `services/firefly
 - **Everything else** (the root `.env`, `kubernetes/.env`) goes into `<BACKUP_ROOT>/_host/<timestamp>/`, written by every `backup` run, the nightly one included. An unchanged copy writes nothing, so routine backups don't push older, different copies out of `BACKUP_RETENTION`.
 - **Not included:** the host fixes' saved originals in `/var/lib/homeserver-host/original/` (what `host-boot-safety.sh --revert` puts back). They live on the OS disk, so they're lost only together with the OS, and a fresh OS has nothing to revert.
 - **Not encrypted** (decided 2026-12-09, backups stay on this machine): snapshot folders are mode `700`, config archives `600`. Encrypt before copying backups anywhere else.
-- **Restore** puts a config file back only where it is missing; one that changed since is kept, with a note. `--with-config` replaces it and keeps the current copy as `<name>.pre-restore-<timestamp>` (git-ignored). `restore <service>` handles the service's files; `restore-host-config` (`make restore-host-config`) the root `.env`. `reset` never touches config.
+- **Restore** puts a config file back only where it is missing; one that changed since is kept, with a note. `--with-config` replaces it and keeps the current copy as `<name>.pre-restore-<timestamp>` (git-ignored). Replacements happen after the safety snapshot, so it holds the old copies. `restore <service>` handles the service's files; `restore-host-config` (`make restore-host-config`) the root `.env`. If the root `.env` is the file that was lost, nothing says where `BACKUP_ROOT` is (paths are never guessed), so name it: `restore-host-config --from <BACKUP_ROOT>` (`make restore-host-config FROM=<folder>`). `reset` never touches config.
 
 Why: after an SSD wipe Docker's volumes are gone (they live in `/var/lib/docker` on the SSD), and the snapshots are what you restore from. On 2026-10-05 the newest were three days old.
 
@@ -768,7 +768,7 @@ git -C ~/homeserver remote set-url origin <your GitHub URL>
 #    Use "/." and not "/*": the shell's * skips dotfiles such as the root .env.
 cp -a /restore/homeserver/. ~/homeserver/
 
-# 4. The data back in place: to DATA_DIR from the root .env (empty = service_data/ in the repo).
+# 4. The data back in place: to DATA_DIR from the root .env (required, never guessed).
 sudo mv /restore/service_data ~/homeserver/service_data      # or e.g. /mnt/data/homeserver when DATA_DIR says so
 ```
 
@@ -813,7 +813,7 @@ Gotchas:
 
 - **A missing trailing `/` on the source nests the data one level too deep** (`data/vaultwarden/vaultwarden/data/...`) and the service keeps reading its empty copy. This happened on 2026-10-17. If you see it, rerun the `rsync` with both slashes, then delete the extra nested folder.
 - **Don't register a new account or log in first.** The copy replaces the whole database, so anything created on the empty instance is lost.
-- **Not a snapshot restore.** For data that exists as a snapshot in `service_data/backup/<service>/`, use `restore <service>` instead (see above). This is for a plain copy of the live folder.
+- **Not a snapshot restore.** For data that exists as a snapshot in `<BACKUP_ROOT>/<service>/`, use `restore <service>` instead (see above). This is for a plain copy of the live folder.
 - **Named volumes aren't in the folder.** Databases and other Docker named volumes (Postgres, Nextcloud's `html`/`config`) live under `/var/lib/docker`, not `service_data/data/`. For those use a snapshot or the archive.
 - **Secondary data roots** (`UPLOAD_LOCATION`, `MEDIA_ROOT`, … for Immich, Jellyfin, Nextcloud) are separate folders. Copy them on their own, and point the service's `.env` at the new location if it moved.
 
@@ -824,7 +824,7 @@ uv run homeserver.py prod reset <service>      # type 'reset' to confirm
 uv run homeserver.py prod restore <service>    # undo
 ```
 
-`reset` snapshots the service (volumes, `service_data/data/<service>/`, and its own database on a shared server) and verifies the snapshot holds all of it. It then keeps that snapshot as `service_data/backup/<service>/reset-backup-<timestamp>/`, wipes exactly that service and starts it blank. Reset backups sit outside the normal snapshot retention: regular `down` snapshots can never push them out, and the newest `RESET_BACKUP_RETENTION` (root `.env`, default 5) are kept per service. `reset` prints the exact undo command: `restore <service> --snapshot reset-backup-<timestamp>`. Plain `restore <service>` uses the newest *regular* snapshot instead. If the snapshot is incomplete, it deletes nothing. A tier target (`reset office`) means only that tier. It's never auto-confirmed: without a terminal it needs `-y`.
+`reset` snapshots the service (volumes, `<DATA_DIR>/data/<service>/`, and its own database on a shared server) and verifies the snapshot holds all of it. It then keeps that snapshot as `<BACKUP_ROOT>/<service>/reset-backup-<timestamp>/`, wipes exactly that service and starts it blank. Reset backups sit outside the normal snapshot retention: regular `down` snapshots can never push them out, and the newest `RESET_BACKUP_RETENTION` (root `.env`, default 5) are kept per service. `reset` prints the exact undo command: `restore <service> --snapshot reset-backup-<timestamp>`. Plain `restore <service>` uses the newest *regular* snapshot instead. If the snapshot is incomplete, it deletes nothing. A tier target (`reset office`) means only that tier. It's never auto-confirmed: without a terminal it needs `-y`.
 
 For the full MIN/CORE procedure (reset each service, check the empty install, restore its data, with every command used), see [16 — MIN/CORE reset runbook](16-min-core-reset-runbook.md).
 
