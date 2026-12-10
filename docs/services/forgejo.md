@@ -23,7 +23,7 @@ docker exec -it forgejo forgejo admin user create --username admin --password yo
 
 ## Registration
 
-`DISABLE_REGISTRATION` in `.env`, default `true` (closed) — `.env`'s `RUNNER_UUID`/`RUNNER_TOKEN` are unrelated (that's the CI runner's own registration, not user signup). Create every account with the same CLI command as above (drop `--admin` for a regular user), or from the web UI: **Site Administration → Users → Create User Account**. Set to `false` only if open public self-signup is actually wanted.
+`DISABLE_REGISTRATION` in `.env`, default `true` (closed) — `.env`'s `FORGEJO_RUNNER_SECRET` is unrelated (that's the CI runner's own registration, not user signup). Create every account with the same CLI command as above (drop `--admin` for a regular user), or from the web UI: **Site Administration → Users → Create User Account**. Set to `false` only if open public self-signup is actually wanted.
 
 ## Connecting your git client
 
@@ -98,11 +98,26 @@ Confirmed working: user count, table count, and a real `/api/v1/users/search` re
 
 ## Actions runner
 
-Until `RUNNER_UUID`/`RUNNER_TOKEN` are set, `forgejo-runner` **waits** (since 2026-12-11; it used to exit and crash-loop): its log says `waiting for RUNNER_UUID/RUNNER_TOKEN`. Register it with these steps, then restart it:
+**Registered automatically, no admin-UI step** (since 2026-12-11). This uses Forgejo's documented
+[offline registration](https://forgejo.org/docs/next/admin/actions/registration/#offline-registration), meant for
+deployments that configure both Forgejo and the runner. The runner repo's own
+[`compose-forgejo-and-runner.yml`](https://code.forgejo.org/forgejo/runner/src/branch/main/examples/docker-compose/compose-forgejo-and-runner.yml)
+does the same:
 
-1. In Forgejo, go to **Site Administration → Actions → Runners → Create new Runner** and copy both the **UUID** and **Token** shown (only shown once).
-2. Set `RUNNER_UUID`/`RUNNER_TOKEN` (and optionally `RUNNER_LABELS`) in `services/forgejo/.env`.
-3. `uv run homeserver.py dev up forgejo`
+1. `FORGEJO_RUNNER_SECRET` in `services/forgejo/.env` is a 40-character hex secret (`openssl rand -hex 20`; the
+   config check requires exactly that).
+2. On every `up`, the one-shot `forgejo-runner-register` container (Forgejo's own image and settings) runs
+   `forgejo forgejo-cli actions register --name homeserver --secret <secret>` once Forgejo is healthy. Running it
+   again with the same secret changes nothing.
+3. `forgejo-runner` starts only after that has succeeded. Its UUID is the first 16 characters of the secret,
+   hex-encoded; its token is the whole secret. It connects to Forgejo's internal address `http://forgejo:3000/`, as
+   upstream's example does, so it needs neither the public domain nor the proxy.
+
+`RUNNER_LABELS` and `RUNNER_CAPACITY` are optional. Changing the secret's last 24 characters replaces the token of the
+same runner; changing the first 16 registers a new one.
+
+Why this changed: the live test on 2026-12-11 found the old setup, which had UUID/token copied from the admin UI,
+crash-looping 24 times in 15 minutes on a fresh install, until someone did that manual step.
 
 **This pin (`code.forgejo.org/forgejo/runner:13.3.0`; the `server.connections` switch dates from `13.0.0`) uses the newer `server.connections` config method, not the older `register --token <pool-token>` flow** — confirmed live, the runner logs `` `register` has been deprecated; declare connections in the runner configuration instead `` on every start, and Forgejo's own admin UI now generates a per-runner UUID+token pair for exactly this schema rather than a reusable pool token. Pointing the old `register --token` command at one of these new-style tokens fails immediately with `invalid_argument: runner registration token not found` — not because the token is wrong, but because it was never the right *kind* of credential for that command (confirmed by checking Forgejo's own `action_runner_token` table directly: the UI-generated token never lands there at all, it's stored per-runner instead). `compose.yml`'s command script writes a `config.yaml` with `runner.labels`, `container.docker_host`, and `server.connections.forgejo.{url,uuid,token}`, then runs `forgejo-runner daemon --config /data/config.yaml` — no separate register step, and (unlike the old flow) no `.runner` file persisted or checked on later boots: the config (token included) is rewritten from `.env` and the daemon restarted fresh on every container start, since this connection method has no first-boot-only state to skip past.
 
