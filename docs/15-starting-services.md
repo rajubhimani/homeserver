@@ -43,6 +43,15 @@ uv run homeserver.py <dev|prod> <action> <target> [flags]
 
 ## What happens automatically during any start
 
+0. **Config check:** before anything starts, every service in the command is checked, and if one fails, none of them starts. That covers `up`, `restart`, `update`, `reset` and `migrate` (and `restore` of a running service, before it stops anything; data for a stopped service is restored whatever its config). Its `.env` is checked against its `.env.example`, and so is the root `.env`. The check refuses a service when:
+   - its `.env` is missing (a snapshot's copy is put back first, if there is one);
+   - a key from the example is missing;
+   - a value is still placeholder text (`your_…`, `changeme`, `PLEASE_CHANGE_ME`) or the example's domain or address (`yourdomain.com`, `…@example.com`);
+   - a value breaks a `# @check` rule;
+   - a compose file uses a `${VAR}` that nothing sets;
+   - the shared database or cache it logs in to fails the same check.
+
+   Values are never printed. A service that `backup` or `restore` stopped is started again even with a config problem (reported as a warning), since it was running a moment ago. `make check-config` changes nothing, not even a missing `.env`. Run the check without starting anything: `make check-config [s=<service>]`. See [10 — New services](10-new-services.md#config-rules--check-lines).
 1. **Shared database:** if the service uses one (`"shared_db"` in `services.json`), [shared-postgres](services/shared-postgres.md) or [shared-mariadb](services/shared-mariadb.md) starts first if it isn't already running, and the service's own database and login are created if missing. An existing database is never wiped. An app whose `DB_HOST` (in its `.env`) points outside the stack, such as a managed database, is skipped: the shared server isn't started or touched for it.
 2. **Auto-restore:** if the service has **no** volumes, **no** `service_data/data/<service>/` folder and **no** database on its shared server, but a snapshot exists, `up` restores the snapshot before starting. `--fresh` skips this.
 3. **WireGuard:** with `WG_TUNNEL=off` in the root `.env` (a laptop/dev box beside the 24/7 server) none of this applies: wg-easy is manual-only (`up wg-easy` by name), `prod` never asks about it, and every service starts without its `10.8.0.1` port mapping. With the default `WG_TUNNEL=on`, in `prod`, `wg-easy` starts first if its tunnel address isn't up yet, because every service binds a port to `10.8.0.1`. In a terminal it asks `Start wg-easy too? [Y/n]`; answering `n` starts only the requested service(s). With `--yes` or no TTY it starts wg-easy without asking. `--no-wg` skips it without asking. When wg-easy stays off and `ip_nonlocal_bind=0`, the service starts without its `10.8.0.1` port mapping (a temporary compose override drops it), so it is reachable on `127.0.0.1` only until you restart it with wg-easy up.
