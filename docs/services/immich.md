@@ -113,7 +113,7 @@ docker exec immich-server curl -s http://localhost:2283/api/server/version
 
 Generated from this compose file:
 
-- **Database:** `immich-db` becomes a CloudNativePG cluster on CNPG's standard PostgreSQL 18.6 image, with VectorChord 0.5.3 (the release Compose runs) added as an image-volume extension. That follows Immich's own example (`immich-charts`, `local/cloudnative-pg.yaml`). A Service named `immich-database` keeps `DB_URL` working.
+- **Database:** `immich-db` becomes a CloudNativePG cluster on CNPG's standard PostgreSQL 18.7 image, with VectorChord 0.5.3 (the release Compose runs) added as an image-volume extension. That follows Immich's own example (`immich-charts`, `local/cloudnative-pg.yaml`). A Service named `immich-database` keeps `DB_URL` working.
 - **Photos:** `UPLOAD_LOCATION` is mounted read-write from the real folder. Snapshots don't include it, so have your own copy first, and stop Compose's Immich before Kubernetes' starts.
 - **Offline remover:** `immich-offline-remover` doesn't run on Kubernetes.
 

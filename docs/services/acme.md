@@ -51,7 +51,7 @@ All in `services/acme/.env` (twelve-factor; see `.env.example`): `ACME_EMAIL`, `
 - Certificates use **EC256** keys (`LEGO_KEY_TYPE: EC256` in compose). lego v5.9 changed its default to EC384; the setting keeps the keys as they were. Remove it to take lego's default.
 - `privkey.pem` is mode 600; `service_data/data/acme/` and the certs directory are inside the normal snapshots.
 - Do not run staging and production against the same name at the same time: the staging certificate overwrites `fullchain.pem` whenever `ACME_SERVER` is staging.
-- Image: `goacme/lego:v5.9.0` (current release on Docker Hub, 2026-09-23). Its entrypoint is the `/lego` binary, which is why the data volume is mounted at `/data`.
+- Image: `goacme/lego:v5.9.0` (current release on Docker Hub, checked 2026-12-10). Its entrypoint is the `/lego` binary, which is why the data volume is mounted at `/data`.
 - Kubernetes: not ported (retired); cert-manager would do this there. See `kubernetes/scope.yaml`.
 
 ---
