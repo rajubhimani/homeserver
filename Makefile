@@ -73,7 +73,7 @@ help: ## List every command with what it does
 
 # ── Install ─────────────────────────────────────────────────────────────────
 ##@ Install (fresh clone)
-.PHONY: install prereqs tools-docker tools-uv env env-all env-check git-hooks network paths
+.PHONY: install prereqs tools-docker tools-uv env env-all env-check check-config git-hooks network paths
 install: prereqs ## Set up a fresh clone: Python env, root .env, git hooks, Docker network
 	$(if $(HAS_UV),uv sync,@echo "uv not found: using python3 directly (make tools-uv to install it)")
 	@$(MAKE) env git-hooks network
@@ -121,6 +121,9 @@ env-check: ## List services that have no .env yet, and fix .env permissions (600
 	@chmod 600 .env services/*/.env 2>/dev/null || true
 	@missing=$$(for ex in services/*/.env.example; do d=$${ex%/.env.example}; [ -f $$d/.env ] || basename $$d; done | tr '\n' ' '); \
 	  [ -z "$$missing" ] && echo "✔ every service has a .env" || echo "No .env yet (make env s=<name> before starting): $$missing"
+
+check-config: ## Check .env files against their .env.example without starting anything [s=<service>] (default: every service with a .env)
+	@$(HS) check-config --env $(ENV) $(s)
 
 paths: ## Where data, media and backups go (DATA_DIR/MEDIA_DIR/BACKUP_ROOT in .env) and which drives they're on
 	@$(HS) paths
@@ -341,4 +344,4 @@ lint: ## pyflakes over the Python code
 check-env-sections: ## .env/.env.example files are in their Common/Docker/Kubernetes sections
 	uv run scripts/env_sections.py --check --real
 check: lint check-env-sections test ## lint + env layout + tests
-doctor: prereqs network env-check paths host-check ## Everything at once: tools, network, .env files, host fixes
+doctor: prereqs network env-check paths host-check check-config ## Everything at once: tools, network, .env files, host fixes, config check

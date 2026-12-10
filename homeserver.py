@@ -110,6 +110,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -120,6 +121,8 @@ import tarfile
 import tempfile
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 # ── Paths & config ──────────────────────────────────────────────────
@@ -2498,6 +2501,7 @@ def restore_config_archive(archive: Path, overwrite: bool) -> bool:
     alone; one that differs is kept (with a note) unless overwrite, which replaces it and keeps the old copy as
     <name>.pre-restore-<ts>. An archive with anything but plain files inside the repo is refused whole."""
     root = CONFIG_ROOT.resolve()
+    _CONFIG_RESULTS.clear()  # the files it writes change what the config check would say
     try:
         with tarfile.open(archive) as tar:
             items: list[tuple[str, Path, bytes]] = []
@@ -2703,6 +2707,308 @@ def do_paths(argv: list[str]) -> int:
     return 0
 
 
+# ── Config check: every .env against its .env.example, before anything starts ──
+#
+# .env.example is the schema (chosen over pydantic-settings: homeserver.py stays stdlib so a bare machine can run
+# it, and a second copy of 136 services' keys would drift from the examples). Checks that need no rule: the .env
+# exists, it has every key its example has, no value is still placeholder text, every ${VAR} a compose file needs
+# is set, and the shared database/cache the service logs in to is ready too. A "# @check ..." comment line in the
+# comments directly above a key adds rules for that key, e.g. "# @check required len=32". Values are never printed.
+
+
+class Check(StrEnum):
+    REQUIRED = "required"  # must not be empty
+    LEN = "len"  # len=N: exactly N characters
+    MIN_LEN = "min-len"  # min-len=N: at least N characters
+    INT = "int"  # a whole number
+    PORT = "port"  # 1-65535
+    BOOL = "bool"  # true/false, yes/no, on/off, 1/0 (any case)
+    URL = "url"  # scheme://host...
+    EMAIL = "email"  # name@host.tld
+    HEX = "hex"  # 0-9 a-f only
+    IP = "ip"  # an IPv4 or IPv6 address
+    ONE_OF = "one-of"  # one-of=a,b,c
+    PATTERN = "pattern"  # pattern=REGEX the whole value must match (no spaces: write \s)
+    PATH_EXISTS = "path-exists"  # a file or folder on the host (relative paths: from the service folder)
+
+
+CHECKS_WITH_ARG = frozenset({Check.LEN, Check.MIN_LEN, Check.ONE_OF, Check.PATTERN})
+_CHECK_LINE = re.compile(r"^\s*#\s*@check\b(.*)$")
+_ENV_KEY_LINE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+# Text the examples use in place of a secret: a service started with it runs with a guessable password.
+PLACEHOLDER_TEXT = re.compile(r"your[_@-]|change[_-]?me|please[_-]change|replace[_-]?me", re.IGNORECASE)
+# The examples' domains and addresses: a setup needs the user's real ones (DOMAIN=localhost on a local machine).
+EXAMPLE_TEXT = re.compile(r"yourdomain|example\.(?:com|org|net)\b", re.IGNORECASE)
+# Set by compose_env for every service; the shell value wins over the service's .env in Compose's interpolation.
+INJECTED_KEYS = frozenset({"DOMAIN", "DATA_DIR", "MEDIA_DIR", "HOMESERVER_SUBNET", "BROWSER_NET"})
+_BOOL_WORDS = frozenset({"true", "false", "yes", "no", "on", "off", "1", "0"})
+_CONFIG_RESULTS: dict[str, bool] = {}  # service -> ready, so one run reports each service once
+_ROOT_CONFIG = "(root .env)"  # its key in _CONFIG_RESULTS
+
+
+@dataclass(frozen=True)
+class EnvKey:
+    """One key of a .env.example: its example value and its @check rules."""
+
+    example: str
+    rules: tuple[tuple[Check, str], ...]
+
+    @property
+    def required(self) -> bool:
+        return any(check is Check.REQUIRED for check, _ in self.rules)
+
+
+def parse_check_rules(text: str) -> list[tuple[Check, str]]:
+    """'required len=32' -> [(REQUIRED, ''), (LEN, '32')]. ValueError on an unknown rule or a bad argument."""
+    rules: list[tuple[Check, str]] = []
+    for word in text.split():
+        name, sep, arg = word.partition("=")
+        if name not in Check:
+            raise ValueError(f"unknown rule {name!r} (known: {', '.join(Check)})")
+        check = Check(name)
+        if check in CHECKS_WITH_ARG and not (sep and arg):
+            raise ValueError(f"{check} needs a value: {check}=...")
+        if check not in CHECKS_WITH_ARG and sep:
+            raise ValueError(f"{check} takes no value")
+        if check in (Check.LEN, Check.MIN_LEN) and not arg.isdigit():
+            raise ValueError(f"{check}= needs a number")
+        if check is Check.PATTERN:
+            try:
+                re.compile(arg)
+            except re.error as exc:
+                raise ValueError(f"pattern= is not a valid regular expression: {exc}") from None
+        rules.append((check, arg))
+    return rules
+
+
+def env_schema(example: Path) -> dict[str, EnvKey]:
+    """The keys of a .env.example, each with its example value and the @check rules in the comment lines directly
+    above it (a blank line ends a comment block). ValueError naming the file and line on a bad @check line."""
+    schema: dict[str, EnvKey] = {}
+    pending: list[tuple[Check, str]] = []
+    for n, line in enumerate(example.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+        if m := _CHECK_LINE.match(line):
+            try:
+                pending.extend(parse_check_rules(m.group(1)))
+            except ValueError as exc:
+                raise ValueError(f"{example}:{n}: {exc}") from None
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        if m := _ENV_KEY_LINE.match(line):
+            schema[m.group(1)] = EnvKey(example=env_value(m.group(2)), rules=tuple(pending))
+        pending = []
+    return schema
+
+
+def rule_problem(check: Check, arg: str, value: str, service: str | None) -> str | None:
+    """What is wrong with a non-empty value under one rule, without showing the value; None when it passes."""
+    match check:
+        case Check.REQUIRED:
+            return None
+        case Check.LEN if len(value) != int(arg):
+            return f"is {len(value)} characters, needs exactly {arg}"
+        case Check.MIN_LEN if len(value) < int(arg):
+            return f"is {len(value)} characters, needs at least {arg}"
+        case Check.INT if not re.fullmatch(r"-?\d+", value):
+            return "is not a whole number"
+        case Check.PORT if not (value.isdigit() and 1 <= int(value) <= 65535):
+            return "is not a port number (1-65535)"
+        case Check.BOOL if value.lower() not in _BOOL_WORDS:
+            return "is not true or false"
+        case Check.URL if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#]+\S*", value):
+            return "is not a URL (scheme://host...)"
+        case Check.EMAIL if not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", value):
+            return "is not an email address"
+        case Check.HEX if not re.fullmatch(r"[0-9A-Fa-f]+", value):
+            return "is not hexadecimal (0-9, a-f)"
+        case Check.IP:
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                return "is not an IP address"
+        case Check.ONE_OF if value not in arg.split(","):
+            return f"is not one of: {', '.join(arg.split(','))}"
+        case Check.PATTERN if not re.fullmatch(arg, value):
+            return f"does not have the expected form ({arg})"
+        case Check.PATH_EXISTS:
+            p = _env_path(service, value) if service else Path(os.path.expanduser(value))
+            if not p.exists():
+                return "names a path that does not exist"
+    return None
+
+
+def env_file_problems(env_path: Path, example: Path, service: str | None,
+                      required: frozenset[str] = frozenset()) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for a .env against its .env.example. `required` adds keys that must not be empty (the
+    shared database/cache login). Messages name keys, never values."""
+    try:
+        schema = env_schema(example)
+    except ValueError as exc:
+        return [f"bad @check line in {exc}"], []
+    values = load_env_file(env_path)
+    errors: list[str] = []
+    warnings: list[str] = []
+    missing = [k for k in schema if k not in values and not (service and k in INJECTED_KEYS)]
+    if missing:
+        errors.append(f"missing {', '.join(missing)}: in .env.example but not in .env (copy them over and set them)")
+    for key, value in values.items():
+        if service and key in INJECTED_KEYS:
+            continue  # compose_env sets it from the root .env, which wins over this file (root .env is checked)
+        spec = schema.get(key, EnvKey(example="", rules=()))
+        if not value:
+            if spec.required or key in required:
+                errors.append(f"{key} is empty: it must be set")
+            elif spec.example:
+                warnings.append(f"{key} is empty (the example has a value)")
+            continue
+        if PLACEHOLDER_TEXT.search(value):
+            errors.append(f"{key} is still the example's placeholder text: set a real value")
+            continue
+        if EXAMPLE_TEXT.search(value):
+            errors.append(f"{key} still has the example's domain or address (yourdomain / example.com): set your own")
+            continue
+        errors.extend(f"{key} {p}" for check, arg in spec.rules if (p := rule_problem(check, arg, value, service)))
+    return errors, warnings
+
+
+_COMPOSE_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def compose_unset_vars(service: str, env: str) -> list[str]:
+    """${VAR}s the service's compose files need that nothing sets. Compose itself only warns and puts in an
+    empty string, so the container starts with a blank password, port or path. ${VAR:-default} has a fallback;
+    ${VAR:?message} must be non-empty. Full-line comments and $$ (a literal $) are skipped."""
+    defined = {**load_env_file(SERVICES_DIR / service / ".env"), **compose_env(service)}
+    problems: dict[str, str] = {}
+    for f in compose_files(service, env):
+        if not f.is_file():
+            continue
+        text = "\n".join(line for line in f.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+        for m in _COMPOSE_VAR.finditer(text.replace("$$", "")):
+            name, op, msg = m.group(1) or m.group(4), m.group(2) or "", m.group(3) or ""
+            val = defined.get(name)
+            if op in (":-", "-", ":+", "+"):
+                continue
+            if op == ":?" and not val:
+                problems[name] = f"{f.name} needs {name}" + (f": {msg}" if msg else " to be set")
+            elif op == "?" and val is None:
+                problems[name] = f"{f.name} needs {name}" + (f": {msg}" if msg else " to be set")
+            elif not op and val is None:
+                problems[name] = f"{f.name} uses ${{{name}}}, but no .env sets it (Compose would put in an empty value)"
+    return [problems[k] for k in sorted(problems)]
+
+
+def shared_dependencies(service: str) -> tuple[list[str], frozenset[str]]:
+    """The shared database/cache services this one logs in to, and the keys of its .env that hold that login."""
+    entry = _SERVICES_BY_SLUG.get(service, {})
+    deps: list[str] = []
+    keys: set[str] = set()
+    if (spec := entry.get("shared_db")) and not shared_db_external(service):
+        deps.append(SHARED_DB_SERVICES[spec["engine"]])
+        keys |= {spec[k] for k in ("db", "user", "password") if not spec[k].startswith("=")}
+    if (spec := entry.get("shared_cache")) and not shared_cache_external(service):
+        deps.append(SHARED_CACHE_SERVICE)
+        keys |= {spec[k] for k in ("user", "password", "prefix") if not spec[k].startswith("=")}
+    return deps, frozenset(keys)
+
+
+def restore_missing_env(service: str) -> None:
+    """A service's .env is gone but a snapshot holds it: put it back (missing files only, nothing replaced), the
+    same way 'up' brings back lost data."""
+    rel = f"services/{service}/.env"
+    for snap in reversed(list_snapshots(service)):
+        archive = next(snap.glob("config_*.tar.gz"), None)
+        if archive is None:
+            continue
+        try:
+            held = rel in archive_members(archive)
+        except (OSError, tarfile.TarError):
+            return
+        if held:
+            info(f"{service}: {rel} is missing, snapshot {snap.name} has it: putting it back...")
+            restore_config_archive(archive, overwrite=False)
+        return
+
+
+def service_config_problems(service: str, env: str, repair: bool = True) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for one service's own config: its .env and its compose files' variables. repair puts a
+    missing .env back from a snapshot first; check-config passes False, as it changes nothing."""
+    d = SERVICES_DIR / service
+    example, env_path = d / ".env.example", d / ".env"
+    if repair and example.is_file() and not env_path.is_file() and BACKUP_ROOT:
+        restore_missing_env(service)
+    if example.is_file() and not env_path.is_file():
+        return [f"services/{service}/.env is missing: create it with 'make env s={service}' and fill it in,"
+                f" or bring it back from a snapshot with 'restore {service}'"], []
+    _, login_keys = shared_dependencies(service)
+    errors, warnings = env_file_problems(env_path, example, service, login_keys) if example.is_file() else ([], [])
+    errors += compose_unset_vars(service, env)
+    return errors, warnings
+
+
+def root_config_problems() -> tuple[list[str], list[str]]:
+    """(errors, warnings) for the root .env against the root .env.example."""
+    example = BASE_DIR / ".env.example"
+    if not example.is_file():
+        return [], []
+    return env_file_problems(BASE_DIR / ".env", example, None)
+
+
+def config_ready(service: str, env: str, repair: bool = True) -> bool:
+    """Whether a service's config lets it start: the root .env, its own .env and compose variables, and the
+    shared database/cache it logs in to. Prints what is wrong (once per run per service); values never shown."""
+    if service in _CONFIG_RESULTS:
+        return _CONFIG_RESULTS[service]
+    # First: putting a missing .env back from a snapshot clears _CONFIG_RESULTS (restore_config_archive).
+    errors, warnings = service_config_problems(service, env, repair)
+    _CONFIG_RESULTS[service] = True  # a dependency cycle can't recurse forever
+    if _ROOT_CONFIG not in _CONFIG_RESULTS:
+        root_errors, root_warnings = root_config_problems()
+        report_config("root .env", root_errors, root_warnings)
+        _CONFIG_RESULTS[_ROOT_CONFIG] = not root_errors
+    deps, _ = shared_dependencies(service)
+    errors += [f"uses {dep}, whose config is not ready (above)" for dep in deps if not config_ready(dep, env, repair)]
+    if not _CONFIG_RESULTS[_ROOT_CONFIG]:
+        errors.append("the root .env is not ready (above)")
+    report_config(service, errors, warnings)
+    _CONFIG_RESULTS[service] = not errors
+    return not errors
+
+
+def report_config(name: str, errors: list[str], warnings: list[str]) -> None:
+    for w in warnings:
+        warn(f"{name}: {w}")
+    if errors:
+        error(f"{name}: config not ready:")
+        for e in errors:
+            error(f"    {e}")
+
+
+def do_check_config(targets: list[str], env: str) -> int:
+    """`check-config [service ...]`: run the start-up config check without starting anything. With no service
+    named, every service that has a .env (the ones set up on this machine). Exit 1 if any is not ready."""
+    names = targets or sorted(p.parent.name for p in SERVICES_DIR.glob("*/.env"))
+    unknown = [n for n in names if not (SERVICES_DIR / n).is_dir()]
+    if unknown:
+        error(f"no such service: {', '.join(unknown)}")
+        return 1
+    root_errors, root_warnings = root_config_problems()  # also on a fresh install with no service .env yet
+    report_config("root .env", root_errors, root_warnings)
+    _CONFIG_RESULTS[_ROOT_CONFIG] = not root_errors
+    bad = [n for n in names if not config_ready(n, env, repair=False)]
+    if root_errors:
+        bad.append("root .env")
+    for n in names:
+        if n not in bad:
+            success(f"{n}: config ready")
+    if not root_errors:
+        success("root .env: config ready")
+    if not targets:
+        info("checked the root .env and every service with a .env; name one to check a service that has none yet")
+    return 1 if bad else 0
+
+
 def check_data_mounts(service: str) -> bool:
     """Refuse to start a service whose host data paths sit on an fstab mount
     that isn't mounted, or is mounted read-only. Both data drives here are
@@ -2762,10 +3068,16 @@ def restore_lost_state(service: str) -> None:
         restore_shared_db(service, latest)
 
 
-def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None = None, fresh: bool = False) -> bool:
+def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None = None, fresh: bool = False,
+          check_config: bool = True) -> bool:
+    """Start a service. check_config=False only to restart a service that was running a moment ago with the same
+    config (backup's restart), so a config problem never leaves it stopped."""
     d = SERVICES_DIR / service
     if not d.is_dir():
         error(f"Service '{service}' not found")
+        return False
+    if check_config and not config_ready(service, env):
+        error(f"Not starting {service}: fix its config first (check again without starting: make check-config s={service})")
         return False
 
     if not check_data_mounts(service):
@@ -3026,7 +3338,7 @@ def do_backup(service: str, env: str, profile: str | None) -> bool:
 
     ok = do_down(service, env, profile, no_backup=False, force_snapshot=True)
     # A service the backup stopped and couldn't start again is a failure too: the nightly timer alerts on it.
-    if was_running and not do_up(service, env, profile):
+    if was_running and not do_up(service, env, profile, check_config=False):
         error(f"  {service} was snapshotted but did not start again")
         ok = False
 
@@ -3056,10 +3368,17 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
     # Back up whatever's there right now before overwriting it — do_down
     # does this automatically as part of stopping.
     was_running = service in get_running_services()
+    # A running service is started again afterwards, and the restore keeps an existing .env as it is (unless
+    # with_config), so its config is checked before anything is stopped. A stopped service is never started here:
+    # getting its data back must not wait on its config.
+    if was_running and (d / ".env").is_file() and not with_config and not config_ready(service, env):
+        error(f"Not restoring {service}: it is running and couldn't start again afterwards. Fix its config first,"
+              " stop it first, or take the snapshot's copy with --with-config")
+        return False
     if was_running and not do_down(service, env, profile, no_backup=False):
         error(f"  the safety snapshot of {service} failed: nothing restored, starting it again as it was")
         error(f"  (to restore anyway: 'down {service} --no-backup', then 'restore {service}')")
-        do_up(service, env, profile)
+        do_up(service, env, profile, check_config=False)
         return False
 
     info(f"Restoring {service} from snapshot {backup_dir.name}...")
@@ -3097,8 +3416,12 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             ok = False
 
     # Mirror do_backup: put the service back the way it was found, so
-    # 'restore' never leaves something the caller didn't ask to stop.
-    if was_running and not do_up(service, env, profile):
+    # 'restore' never leaves something the caller didn't ask to stop. The config the snapshot brought back
+    # (--with-config, or a .env that was missing) can't be checked before the stop, so a problem in it is
+    # reported and the service starts anyway, as it was running.
+    if was_running and not config_ready(service, env):
+        warn(f"  {service} was running: starting it again despite the config problems above (fix them soon)")
+    if was_running and not do_up(service, env, profile, check_config=False):
         error(f"  {service} was restored but did not start again")
         ok = False
 
@@ -3365,7 +3688,7 @@ def do_migrate(service: str, env: str, profile: str | None, image_override: str 
     if not do_down(service, env, profile, no_backup=False):
         error(f"  the snapshot of {service} failed: not migrating")
         if was_running:
-            do_up(service, env, profile)
+            do_up(service, env, profile, check_config=False)
         return False
 
     # Two targeted, anchored substitutions rather than a blanket rename of
@@ -4053,6 +4376,14 @@ RUN_FAILED: list[str] = []
 
 
 def run_list(action_fn, services: list[str], env: str, profile: str | None, label: str, **kwargs) -> None:
+    # Everything that ends in a start checks every listed service's config first, and starts none if any fails.
+    if action_fn in (do_up, do_restart, do_update, do_reset, do_migrate):
+        not_ready = [s for s in services if not config_ready(s, env)]
+        if not_ready:
+            error(f"Config not ready for {', '.join(not_ready)}: nothing was started or changed")
+            error(f"  fix those .env files (see each .env.example), then check with: make check-config s=\"{' '.join(not_ready)}\"")
+            RUN_FAILED.extend(not_ready)
+            return
     failed: list[str] = []
     for service in services:
         ok = action_fn(service, env, profile, **kwargs)
@@ -4094,6 +4425,7 @@ def main() -> int:
     global NO_WG_START, WG_ASSUME_YES
     argv = sys.argv[1:]
     RUN_FAILED.clear()
+    _CONFIG_RESULTS.clear()
 
     # Standalone verb, not part of the <env> <action> <target> pattern below —
     # disk reclaim isn't env/service-scoped, it's a whole-Docker-host operation.
@@ -4140,6 +4472,20 @@ def main() -> int:
         snap_arg = argv[argv.index("--snapshot") + 1] if "--snapshot" in argv[:-1] else None
         from_arg = argv[argv.index("--from") + 1] if "--from" in argv[:-1] else None
         return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv, from_dir=from_arg)
+
+    if argv and argv[0] == "check-config":
+        rest_args = argv[1:]
+        check_env = _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
+        if "--env" in rest_args:
+            i = rest_args.index("--env")
+            check_env = rest_args[i + 1] if i + 1 < len(rest_args) else ""
+            del rest_args[i:i + 2]
+        if check_env not in ("dev", "prod"):
+            error("usage: homeserver.py check-config [--env dev|prod] [service ...]")
+            return 1
+        if not paths_ready():
+            return 1
+        return do_check_config(rest_args, check_env)
 
     if len(argv) < 3:
         show_help()

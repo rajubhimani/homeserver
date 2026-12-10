@@ -47,7 +47,7 @@ Runs `uv sync`, creates `.env` from `.env.example` (mode 600), switches git to t
 
 | Key | Set to |
 | --- | --- |
-| `DOMAIN` | your domain, e.g. `example.com` (every service's `.env` uses `${DOMAIN}`) |
+| `DOMAIN` | your domain, e.g. `home.mydomain.net`, or `localhost` on a machine with no domain (every service's `.env` uses `${DOMAIN}`). The example's `yourdomain.com` stops every start |
 | `HOMESERVER_ENV` | `dev` (ports on every interface) or `prod` (127.0.0.1 + 10.8.0.1 only). The default for every `make` target; override per command with `ENV=prod` |
 | `DATA_DIR` / `MEDIA_DIR` / `BACKUP_ROOT` | **required**, nothing is guessed: where every service's data, the media and the snapshots go, e.g. `~/service_data`, `~/service_data/media`, `~/service_data/backup` on one disk, or `/mnt/data/homeserver`, `/mnt/media`, `/mnt/backup` with more drives. A command that needs an empty one stops and names it. `uv run homeserver.py paths` shows the result, and `make host-setup` finds the drives they're on. Note `BACKUP_ROOT` down outside this machine: if `.env` is lost, `restore-host-config --from <BACKUP_ROOT>` brings it back |
 | `HOMESERVER_USERS` | how many people use it (scales memory limits) |
@@ -118,7 +118,7 @@ make env s="cloudflared nginx-plain landing docs portainer beszel"   # copy .env
 make env-check            # which services still have no .env
 ```
 
-Fill in each new `.env` (passwords, tokens). Its `docs/services/<name>.md` explains every key. `make env-all` creates all of them at once. They still contain the example's placeholders, so don't start a service until you've edited its file.
+Fill in each new `.env` (passwords, tokens). Its `docs/services/<name>.md` explains every key. `make env-all` creates all of them at once. They still contain the example's placeholders, which `up` refuses: `make check-config` lists every key still to set (`s=<name>` for one service), without starting anything.
 
 ## 8. First start
 
