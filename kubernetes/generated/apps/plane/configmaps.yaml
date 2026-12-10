@@ -3,6 +3,22 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
+  name: plane-mq-files
+  labels:
+    app.kubernetes.io/part-of: homeserver
+    homeserver/service: plane
+data:
+  services-plane-rabbitmq-90-deprecated-features-con: |
+    # Plane's Celery worker declares transient non-exclusive queues, a RabbitMQ deprecated feature that is denied
+    # by default since 4.4: without this the worker fails every connection with "Queue.declare: (541) INTERNAL_ERROR -
+    # Feature `transient_nonexcl_queues` is deprecated" and no background job runs. Permitting it is RabbitMQ's own
+    # documented knob for denied-by-default features (rabbitmq.com/docs/deprecated-features). Plane's compose still pins
+    # RabbitMQ 3.13.6, which is out of community support; this keeps the supported 4.x line instead.
+    deprecated_features.permit.transient_nonexcl_queues = true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
   name: plane-proxy-files
   labels:
     app.kubernetes.io/part-of: homeserver

@@ -213,7 +213,7 @@ spec:
             - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)
           timeoutSeconds: 10
           periodSeconds: 10
-          failureThreshold: 11
+          failureThreshold: 35
         resources:
           requests:
             memory: 1Gi
@@ -489,6 +489,8 @@ spec:
         app.kubernetes.io/part-of: homeserver
         homeserver/service: plane
         app.kubernetes.io/name: plane-mq
+      annotations:
+        homeserver/config-sha256: 75e8d1d15568b80915b9c248f52a904c7dc99e5c05e96895412bab31c7831df5
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -556,12 +558,23 @@ spec:
         volumeMounts:
         - name: v-plane-plane-rabbitmq-alpine
           mountPath: /var/lib/rabbitmq
+        - name: files
+          mountPath: /etc/rabbitmq/conf.d/90-deprecated-features.conf
+          subPath: services-plane-rabbitmq-90-deprecated-features-con
+          readOnly: true
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-plane-plane-rabbitmq-alpine
         persistentVolumeClaim:
           claimName: plane-plane-rabbitmq-alpine
+      - name: files
+        configMap:
+          name: plane-mq-files
+          items:
+          - key: services-plane-rabbitmq-90-deprecated-features-con
+            path: services-plane-rabbitmq-90-deprecated-features-con
+            mode: 420
   strategy:
     type: Recreate
 ---
