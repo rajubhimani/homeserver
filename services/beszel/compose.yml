@@ -39,8 +39,10 @@ services:
     # needed for the S.M.A.R.T. panel — see docs/services/beszel.md
     image: henrygd/beszel-agent:0.21.2-alpine
     container_name: beszel-agent
-    # The agent needs KEY (and TOKEN) from the hub's UI, which only exists after the first hub login. Until
-    # BESZEL_AGENT_KEY is set it waits quietly instead of crash-looping (same idea as acme without its tokens).
+    # Local choice (no upstream equivalent): upstream's same-host compose (beszel-docs
+    # en/guide/parts/hub-docker-instructions.md) starts the agent with placeholder KEY/TOKEN and has you fill them
+    # in from the hub's "Add System" dialog, then restart; until then its agent exits and restarts forever. Here
+    # it waits quietly until BESZEL_AGENT_KEY is set, then runs the image's own /agent unchanged.
     entrypoint:
       - /bin/sh
       - -c
