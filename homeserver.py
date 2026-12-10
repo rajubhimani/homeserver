@@ -479,7 +479,9 @@ def private_file_sh(path: str, folder: str) -> str:
     """Shell that makes a file a container just wrote mode 600, owned like `folder` (the host folder it sits in).
     Archives and dumps hold secrets; the container runs as root, and on rootless Podman root is the host user, so
     taking the folder's owner works for both."""
-    return f"chown \"$(stat -c %u:%g '{folder}')\" '{path}' && chmod 600 '{path}'"
+    # `path`/`folder` are code-made names (timestamps, Docker volume names), so plain '...' quoting is enough.
+    # A refused chown (NFS root_squash, userns-remap) keeps root's 600 file rather than failing the backup.
+    return f"{{ chown \"$(stat -c %u:%g '{folder}')\" '{path}' || true; }} && chmod 600 '{path}'"
 
 
 def tar_to_backup_cmd(archive_name: str) -> str:
@@ -495,9 +497,10 @@ def tar_to_backup_cmd(archive_name: str) -> str:
 def write_private(path: Path, data: bytes) -> None:
     """Write a file only its owner can read (database dumps hold password hashes and app secrets)."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if hasattr(os, "fchmod"):  # O_CREAT's mode only applies to a new file: tighten an existing one before writing
+        os.fchmod(fd, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
-    path.chmod(0o600)  # O_CREAT's mode only applies to a new file
 
 # ── Output helpers ──────────────────────────────────────────────────
 
