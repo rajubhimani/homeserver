@@ -39,6 +39,18 @@ services:
     # needed for the S.M.A.R.T. panel — see docs/services/beszel.md
     image: henrygd/beszel-agent:0.21.2-alpine
     container_name: beszel-agent
+    # The agent needs KEY (and TOKEN) from the hub's UI, which only exists after the first hub login. Until
+    # BESZEL_AGENT_KEY is set it waits quietly instead of crash-looping (same idea as acme without its tokens).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$KEY" ]; then
+          echo "beszel-agent: waiting for BESZEL_AGENT_KEY in services/beszel/.env (from the hub: Add System)"
+          trap 'exit 0' TERM INT
+          while :; do sleep 3600 & wait $$!; done
+        fi
+        exec /agent
     deploy:
       resources:
         limits:
@@ -86,7 +98,7 @@ services:
       # stats — blank reports every container
       EXCLUDE_CONTAINERS: ""
     healthcheck:
-      test: ["CMD", "/agent", "health"]
+      test: ["CMD-SHELL", "[ -z \"$$KEY\" ] || /agent health"]
       interval: 60s
       timeout: 5s
       retries: 5

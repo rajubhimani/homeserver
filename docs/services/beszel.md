@@ -14,7 +14,7 @@ cp services/beszel/.env.example services/beszel/.env
 uv run homeserver.py dev up beszel
 ```
 
-Two containers start: `beszel` (hub, web UI + storage) and `beszel-agent` (monitors this Docker host). The agent **crash-loops** until it has a token/key pair from the hub — this is expected (`restart: unless-stopped` just keeps retrying) and stops once you pair it below.
+Two containers start: `beszel` (hub, web UI + storage) and `beszel-agent` (monitors this Docker host). Until it has a token/key pair from the hub, the agent **waits** (since 2026-12-10; it used to crash-loop): its log says `waiting for BESZEL_AGENT_KEY`, it counts as healthy, and it starts monitoring once you pair it below and restart it.
 
 ## Connecting an agent (the step that actually makes monitoring work)
 

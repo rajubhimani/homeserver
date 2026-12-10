@@ -106,7 +106,7 @@ spec:
         homeserver/service: bichon
         app.kubernetes.io/name: bichon-init
       annotations:
-        homeserver/config-sha256: fba9d26f03a8946ddc7a92265a596fdcc46654c75bd369cff63e6a0cf3d77941
+        homeserver/config-sha256: f4b3a853a5ee9a99631bf79acaf80092518d85bd327687db8c399b8ece6fe2ba
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
