@@ -94,7 +94,7 @@ def test_stop_only_touches_running_apps():
 
 def test_stack_file_round_trip(tmp_path):
     s = st.Stack(users=5, reach=[st.Reach.DOMAIN, st.Reach.VPN], goals=["photos", "notes"],
-                 choices={"notes": "wiki"}, email=st.Email.SMTP, add=["jellyfin"], remove=["ntfy"])
+                 choices={"notes": ["simple", "wiki"]}, email=st.Email.SMTP, add=["jellyfin"], remove=["ntfy"])
     path = tmp_path / "stack.toml"
     path.write_text(st.dump_stack(s), encoding="utf-8")
     assert st.load_stack(path) == s
@@ -115,11 +115,11 @@ def test_bad_stack_file_names_the_problem(tmp_path, text, problem):
 
 
 def test_stack_apps_from_answers():
-    s = st.Stack(goals=["notes", "ai"], choices={"ai": "here"}, add=["jellyfin"], remove=["ntfy"])
+    s = st.Stack(goals=["notes", "ai"], choices={"ai": ["here"]}, add=["jellyfin"], remove=["ntfy"])
     assert st.stack_apps(s, CATALOG) == ["uptime-kuma", "silverbullet", "open-webui", "ollama", "mailpit", "jellyfin"]
     assert st.stack_env(s, CATALOG) == {"open-webui": {"OLLAMA_BASE_URL": "http://ollama:11434"}}
     with pytest.raises(st.StackError, match="no choice 'huge'"):
-        st.stack_apps(st.Stack(goals=["notes"], choices={"notes": "huge"}), CATALOG)
+        st.stack_apps(st.Stack(goals=["notes"], choices={"notes": ["huge"]}), CATALOG)
 
 
 # ── The real facts ──────────────────────────────────────────────────
@@ -158,7 +158,7 @@ def test_every_app_can_be_picked_in_setup():
 
 def test_quick_starts_resolve():
     for p in CATALOG.profiles:
-        s = st.Stack(users=p.users, goals=list(p.goals), choices=dict(p.choices))
+        s = st.Stack(users=p.users, goals=list(p.goals), choices={k: list(v) for k, v in p.choices.items()})
         apps = st.stack_apps(s, CATALOG)
         plan = st.resolve(apps, FACTS, base=BASE)
         assert "uptime-kuma" in plan.order and "ntfy" in plan.order
@@ -191,3 +191,20 @@ def test_pairs_go_both_ways():
     for slug, f in FACTS.items():
         for other, _ in f.pairs_with:
             assert slug in {o for o, _ in FACTS[other].pairs_with}, f"{slug} pairs with {other}, but not the other way"
+
+
+def test_a_goal_can_have_several_apps():
+    s = st.Stack(goals=["notes"], choices={"notes": ["wiki", "simple"]})
+    apps = st.stack_apps(s, CATALOG)
+    assert apps.index("silverbullet") < apps.index("trilium")  # the goal's order, lighter first
+    alone = st.stack_apps(st.Stack(goals=["notes"]), CATALOG)  # none picked: the first, lighter one
+    assert "silverbullet" in alone and "trilium" not in alone
+
+
+def test_old_single_pick_files_still_load(tmp_path):
+    path = tmp_path / "stack.toml"
+    path.write_text('goals = ["notes"]\n[choices]\n"notes" = "wiki"\n', encoding="utf-8")
+    assert st.load_stack(path).choices == {"notes": ["wiki"]}
+    path.write_text('[choices]\n"notes" = []\n', encoding="utf-8")
+    with pytest.raises(st.StackError, match="notes"):
+        st.load_stack(path)

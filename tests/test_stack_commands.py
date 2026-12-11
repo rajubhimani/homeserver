@@ -53,9 +53,14 @@ def test_setup_questions(home, tmp_path, monkeypatch, capsys):
         "Create it?": "y",
         "Toggle": "",
         "Real email?": "",
+        "How do you like to write?": "",
     }
 
+    choice_answers = iter(["", "1 2"])  # files: keep the quick start's pick; notes: SilverBullet and Trilium
+
     def fake_input(prompt: str = "") -> str:
+        if "Pick (e.g. 1 2)" in prompt:
+            return next(choice_answers)
         for key, val in answers.items():
             if key in prompt:
                 return val
@@ -67,7 +72,8 @@ def test_setup_questions(home, tmp_path, monkeypatch, capsys):
     family = hs.load_catalog().profile("family")
     assert stack.users == family.users and stack.goals == [g.id for g in hs.load_catalog().goals if g.id in family.goals]
     assert stack.reach == [st.Reach.DOMAIN] and stack.email is st.Email.CATCH
-    assert stack.choices["files"] == "cloud"
+    assert stack.choices["files"] == ["cloud"]
+    assert stack.choices["notes"] == ["simple", "wiki"]
     assert root_set["DOMAIN"] == "home.test" and root_set["WG_TUNNEL"] == "off"
     assert (tmp_path / "d").is_dir() and (tmp_path / "b").is_dir()
     shown = capsys.readouterr().out
@@ -89,7 +95,7 @@ def test_stack_commands_need_setup(home, cli):
 
 
 def test_start_stop_add_remove(home, cli, fake):
-    save(st.Stack(reach=[st.Reach.DOMAIN], goals=["files", "notes"], choices={"files": "cloud"}))
+    save(st.Stack(reach=[st.Reach.DOMAIN], goals=["files", "notes"], choices={"files": ["cloud"]}))
     assert cli("start") == 0
     for svc in ("cloudflared", "nginx-plain", "nextcloud", "clamav", "onlyoffice", "whiteboard", "silverbullet",
                 "uptime-kuma", "ntfy", "mailpit"):

@@ -189,7 +189,7 @@ class Stack:
     users: int = 1
     reach: list[Reach] = field(default_factory=lambda: [Reach.HOME])
     goals: list[str] = field(default_factory=list[str])
-    choices: dict[str, str] = field(default_factory=dict[str, str])  # goal -> picked choice
+    choices: dict[str, list[str]] = field(default_factory=dict[str, list[str]])  # goal -> picked choices (one or more)
     email: Email = Email.CATCH
     add: list[str] = field(default_factory=list[str])
     remove: list[str] = field(default_factory=list[str])
@@ -219,11 +219,26 @@ def stack_from_dict(data: Mapping[str, Any], *, source: str = "stack") -> Stack:
         email = Email(data.get("email", Email.CATCH))
     except ValueError as exc:
         raise StackError(f"{source}: {exc} (reach: {', '.join(Reach)}; email: {', '.join(Email)})") from None
-    choices = data.get("choices", {})
-    if not isinstance(choices, dict) or not all(isinstance(v, str) for v in choices.values()):
-        raise StackError(f"{source}: [choices] must map a goal to a choice name")
-    return Stack(users=users, reach=reach, goals=strings("goals"), choices=dict(choices), email=email,
+    try:
+        choices = picks_by_goal(data.get("choices", {}))
+    except StackError as exc:
+        raise StackError(f"{source}: {exc}") from None
+    return Stack(users=users, reach=reach, goals=strings("goals"), choices=choices, email=email,
                  add=strings("add"), remove=strings("remove"))
+
+
+def picks_by_goal(raw: Any) -> dict[str, list[str]]:
+    """[choices] as goal -> list of picks. One name alone (stack.toml before 2026-12-12, setup.json's quick starts)
+    is a list of one."""
+    if not isinstance(raw, dict):
+        raise StackError("[choices] must map a goal to choice names")
+    out: dict[str, list[str]] = {}
+    for goal, val in raw.items():
+        picks = [val] if isinstance(val, str) else val
+        if not isinstance(picks, list) or not picks or not all(isinstance(p, str) for p in picks):
+            raise StackError(f"[choices] {goal} must be a choice name or a list of them")
+        out[goal] = list(dict.fromkeys(picks))
+    return out
 
 
 def _toml_list(items: Sequence[str]) -> str:
@@ -249,7 +264,7 @@ def dump_stack(stack: Stack) -> str:
         f"remove = {_toml_list(stack.remove)}",
         "",
         "[choices]",
-        *(f"{_toml_str(goal)} = {_toml_str(pick)}" for goal, pick in sorted(stack.choices.items())),
+        *(f"{_toml_str(goal)} = {_toml_list(picks)}" for goal, picks in sorted(stack.choices.items())),
     ]
     return "\n".join(lines) + "\n"
 
@@ -272,13 +287,18 @@ class Goal:
     choices: tuple[Choice, ...]  # one choice = no question; the first is the lighter default
     question: str = ""
 
-    def choice(self, pick: str | None) -> Choice:
-        if pick is None:
-            return self.choices[0]
-        for c in self.choices:
-            if c.id == pick:
-                return c
-        raise StackError(f"goal {self.id!r} has no choice {pick!r} (choices: {', '.join(c.id for c in self.choices)})")
+    def picked(self, picks: Sequence[str] | None, *, strict: bool = True) -> list[Choice]:
+        """The choices picked for this goal, in the goal's order; none picked = the first (lighter) one. An unknown
+        pick is a StackError, or skipped when not strict (setup's screens, while answers are being changed)."""
+        known = {c.id for c in self.choices}
+        unknown = [p for p in picks or () if p not in known]
+        if unknown and strict:
+            raise StackError(f"goal {self.id!r} has no choice {unknown[0]!r} (choices: {', '.join(known)})")
+        chosen = [c for c in self.choices if c.id in (picks or ())]
+        return chosen or [self.choices[0]]
+
+    def apps(self, picks: Sequence[str] | None, *, strict: bool = True) -> list[str]:
+        return list(dict.fromkeys(a for c in self.picked(picks, strict=strict) for a in c.apps))
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,7 +307,7 @@ class Profile:
     label: str
     users: int
     goals: tuple[str, ...]
-    choices: dict[str, str]
+    choices: dict[str, list[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +336,8 @@ def catalog_from_dict(data: Mapping[str, Any]) -> Catalog:
         choices = tuple(Choice(id=c["id"], label=c["label"], apps=tuple(c["apps"]), env=c.get("env", {})) for c in raw)
         goals.append(Goal(id=g["id"], label=g["label"], choices=choices, question=g.get("question", "")))
     profiles = tuple(
-        Profile(id=p["id"], label=p["label"], users=p["users"], goals=tuple(p["goals"]), choices=p.get("choices", {}))
+        Profile(id=p["id"], label=p["label"], users=p["users"], goals=tuple(p["goals"]),
+                choices=picks_by_goal(p.get("choices", {})))
         for p in data["profiles"]
     )
     return Catalog(always=tuple(data.get("always", ())), goals=tuple(goals), profiles=profiles)
@@ -327,7 +348,7 @@ def stack_apps(stack: Stack, catalog: Catalog) -> list[str]:
     Mailpit joins when email is caught; wg-easy is not here (the base holds it when the VPN is on)."""
     apps: list[str] = list(catalog.always)
     for gid in stack.goals:
-        apps += catalog.goal(gid).choice(stack.choices.get(gid)).apps
+        apps += catalog.goal(gid).apps(stack.choices.get(gid))
     if stack.email is Email.CATCH:
         apps.append("mailpit")
     apps += stack.add
@@ -342,6 +363,7 @@ def stack_env(stack: Stack, catalog: Catalog) -> dict[str, dict[str, str]]:
     """Settings the picked choices give a new .env: service -> key -> value."""
     env: dict[str, dict[str, str]] = {}
     for gid in stack.goals:
-        for svc, values in catalog.goal(gid).choice(stack.choices.get(gid)).env.items():
-            env.setdefault(svc, {}).update(values)
+        for choice in catalog.goal(gid).picked(stack.choices.get(gid)):
+            for svc, values in choice.env.items():
+                env.setdefault(svc, {}).update(values)
     return env

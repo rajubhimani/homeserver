@@ -5033,7 +5033,7 @@ def do_plan(argv: list[str]) -> int:
     if len(names) == 1 and names[0] in profiles:
         p = profiles[names[0]]
         reach = stk.reach if stk else [stacklib.Reach.DOMAIN if (SERVICES_DIR / "cloudflared" / ".env").is_file() else stacklib.Reach.HOME]
-        trial = stacklib.Stack(users=p.users, goals=list(p.goals), choices=dict(p.choices), reach=reach)
+        trial = stacklib.Stack(users=p.users, goals=list(p.goals), choices={k: list(v) for k, v in p.choices.items()}, reach=reach)
         show_plan(stacklib.stack_apps(trial, catalog), trial, env, f"Quick start '{p.label}' · {p.users} user(s)")
         return 0
     show_plan(names, stk, env, f"Starting {' '.join(names)}")
@@ -5059,7 +5059,7 @@ def do_why(argv: list[str]) -> int:
             why = plan.reason[app]
             if why == "chosen":
                 goal = next((g.label for g in load_catalog().goals if g.id in stk.goals
-                             and app in g.choice(stk.choices.get(g.id)).apps), None)
+                             and app in g.apps(stk.choices.get(g.id), strict=False)), None)
                 why = f"in your stack ({'goal: ' + goal if goal else 'added by you'})"
             print(f"{app} ({state}): {why}")
         elif app in stk.remove:
@@ -5235,11 +5235,11 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     pick = _pick_numbers(_ask("Pick one", default), len(catalog.profiles) + 2)
     choice = pick[0] if pick else int(default)
     if stk is not None and choice == len(catalog.profiles) + 2:
-        new = stacklib.Stack(users=stk.users, reach=list(stk.reach), goals=list(stk.goals), choices=dict(stk.choices),
+        new = stacklib.Stack(users=stk.users, reach=list(stk.reach), goals=list(stk.goals), choices={k: list(v) for k, v in stk.choices.items()},
                              email=stk.email, add=list(stk.add), remove=list(stk.remove))
     elif choice <= len(catalog.profiles):
         p = catalog.profiles[choice - 1]
-        new = stacklib.Stack(users=p.users, goals=list(p.goals), choices=dict(p.choices))
+        new = stacklib.Stack(users=p.users, goals=list(p.goals), choices={k: list(v) for k, v in p.choices.items()})
     else:
         new = stacklib.Stack()
     while True:
@@ -5306,15 +5306,15 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     while True:
         for i, g in enumerate(catalog.goals, 1):
             mark = "x" if g.id in ticked else " "
-            picked = g.choice(new.choices.get(g.id) if new.choices.get(g.id) in {c.id for c in g.choices} else None)
-            instead = ", ".join(dict.fromkeys(r for a in picked.apps if (r := _entry(a).get("replaces"))))
+            apps = g.apps(new.choices.get(g.id), strict=False)
+            instead = ", ".join(dict.fromkeys(r for a in apps if (r := _entry(a).get("replaces"))))
             extra = f"  · instead of {instead}" if instead and len(g.choices) == 1 else ""
             if g.id in ticked:
-                apps = g.choice(new.choices.get(g.id) if new.choices.get(g.id) in {c.id for c in g.choices} else None).apps
+                picks = [c.label.split(" (")[0] for c in g.picked(new.choices.get(g.id), strict=False)] if len(g.choices) > 1 else []
+                extra += f"  [{'; '.join(picks)}]" if picks else ""
                 support = [c for a in apps for c in APP_FACTS[a].comes_with]
                 extra += f"  (comes with {', '.join(support)})" if support else ""
-                chosen = {a for gid in ticked for a in catalog.goal(gid).choice(
-                    new.choices.get(gid) if new.choices.get(gid) in {c.id for c in catalog.goal(gid).choices} else None).apps}
+                chosen = {a for gid in ticked for a in catalog.goal(gid).apps(new.choices.get(gid), strict=False)}
                 pairs = [f"{other} (tick {goal_of[other]})" if other in goal_of else other
                          for a in apps for other, _ in APP_FACTS[a].pairs_with if other not in chosen]
                 extra += f"  (goes well with {', '.join(dict.fromkeys(pairs))})" if pairs else ""
@@ -5330,14 +5330,14 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
         g = catalog.goal(gid)
         if len(g.choices) < 2:
             continue
-        print(f"\n  {BOLD}{g.label}: {g.question or 'which one?'}{RESET}")
+        print(f"\n  {BOLD}{g.label}: {g.question or 'which one?'}{RESET} Pick one or more: each app does it its own way.")
         for i, c in enumerate(g.choices, 1):
             instead = ", ".join(dict.fromkeys(r for a in c.apps if (r := _entry(a).get("replaces"))))
             print(f"    ({i}) {c.label}" + (f"  · instead of {instead}" if instead else ""))
         ids = [c.id for c in g.choices]
-        default = str(ids.index(new.choices[gid]) + 1) if new.choices.get(gid) in ids else "1"
-        pick = _pick_numbers(_ask("  Pick one", default), len(ids))
-        new.choices[gid] = ids[(pick[0] if pick else int(default)) - 1]
+        default = " ".join(str(ids.index(c.id) + 1) for c in g.picked(new.choices.get(gid), strict=False))
+        picks = _pick_numbers(_ask("  Pick (e.g. 1 2)", default), len(ids)) or _pick_numbers(default, len(ids))
+        new.choices[gid] = [ids[n - 1] for n in dict.fromkeys(sorted(picks))]
     new.choices = {k: v for k, v in new.choices.items() if k in new.goals}
     # 5. Email
     print(f"\n{BOLD}5 of 5  Should apps send real email?{RESET} For password resets, invites and alerts.")
