@@ -4,7 +4,7 @@
 services:
   orangehrm:
     # Pin explicitly, check https://hub.docker.com/r/orangehrm/orangehrm/tags for updates
-    image: orangehrm/orangehrm:5.9
+    image: orangehrm/orangehrm:5.9.1
     container_name: orangehrm
     deploy:
       resources:
@@ -23,17 +23,17 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
-    # The image declares /var/www/html as an anonymous volume, which a fresh container doesn't inherit: the
-    # web installer's lib/confs/Conf.php (DB settings) was lost on every down/up and sent the app back to the
-    # installer. Conf.php is the only state outside the database (attachments are stored in MariaDB), so it gets
-    # a named volume, which survives recreation and is part of snapshots.
+    # OrangeHRM's own layout (orangehrm-os-cloud-packages aws/compose.yml): a named volume over the whole webroot,
+    # which is also the path the image declares as VOLUME, so no anonymous volume is ever created. The web
+    # installer writes lib/confs/Conf.php (DB settings) and, with data encryption on, lib/confs/cryptokeys/key.ohrm
+    # into it. Upgrades follow upstream's aws/scripts/update: see docs/services/orangehrm.md "Upgrading".
     volumes:
-      - orangehrm-confs:/var/www/html/lib/confs
+      - orangehrm-webroot:/var/www/html
     networks:
       - homeserver
 
 volumes:
-  orangehrm-confs:
+  orangehrm-webroot:
 
 networks:
   homeserver:
