@@ -111,14 +111,14 @@ Pick one: [03 — Choose access method](docs/03-access.md), then [03a Cloudflare
 
 ## 7. Service configuration
 
-Every service reads its settings and secrets from `services/<name>/.env`:
+Every service reads its settings and secrets from `services/<name>/.env`. The quickest way is `make setup`: five questions, then every `.env` your apps need is written and they start ([18 — Guided setup](docs/18-guided-setup.md)). Steps 7 and 8 are the same thing by hand.
 
 ```bash
-make env s="cloudflared nginx-plain landing docs portainer beszel"   # copy .env.example -> .env
+make env s="cloudflared nginx-plain landing docs portainer beszel"   # write each .env, passwords generated
 make env-check            # which services still have no .env
 ```
 
-Fill in each new `.env` (passwords, tokens). Its `docs/services/<name>.md` explains every key. `make env-all` creates all of them at once. They still contain the example's placeholders, which `up` refuses: `make check-config` lists every key still to set (`s=<name>` for one service), without starting anything.
+`make env` generates every password and key and fills in your `DOMAIN`. It leaves empty only the values you must give yourself (a tunnel token, a LAN address) or that an app makes once it runs, and names each one. It never changes a value already in a `.env`. Its `docs/services/<name>.md` explains every key. `make env-all` writes all of them at once. `make check-config` lists every key still to set (`s=<name>` for one service), without starting anything.
 
 ## 8. First start
 

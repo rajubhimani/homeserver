@@ -102,20 +102,13 @@ tools-docker: ## Install Docker Engine + compose (get.docker.com), add you to th
 tools-uv: ## Install uv (Python runner used by homeserver.py)
 	@command -v uv >/dev/null && echo "uv already installed: $$(uv --version)" || curl -LsSf https://astral.sh/uv/install.sh | sh
 
-env: ## Create the root .env (and s="svc ..." service .env files) from .env.example
-	@if [ ! -f .env ]; then cp .env.example .env && chmod 600 .env && echo "created .env: edit DOMAIN etc."; else echo "✔ .env exists"; fi
-	@for svc in $(s); do \
-	  d=services/$$svc; [ -d $$d ] || { echo "✖ no service '$$svc'"; exit 1; }; \
-	  if [ -f $$d/.env ]; then echo "✔ $$d/.env exists"; \
-	  elif [ -f $$d/.env.example ]; then cp $$d/.env.example $$d/.env && chmod 600 $$d/.env && echo "created $$d/.env: fill in its secrets"; \
-	  else echo "- $$svc has no .env.example (nothing to configure)"; fi; \
-	done
+env: ## Create the root .env (and s="svc ..." service .env files: passwords generated, existing values kept)
+	@if [ ! -f .env ]; then cp .env.example .env && chmod 600 .env && echo "created .env: edit DOMAIN etc. (or run make setup)"; else echo "✔ .env exists"; fi
+	@[ -z "$(s)" ] || $(HS) env $(s)
 	@[ -n "$(s)" ] || $(MAKE) env-check
 
-env-all: ## Create every missing service .env from its .env.example (fill in secrets after!)
-	@for ex in services/*/.env.example; do d=$${ex%/.env.example}; \
-	  [ -f $$d/.env ] || { cp $$ex $$d/.env && chmod 600 $$d/.env && echo "created $$d/.env"; }; done
-	@chmod 600 .env services/*/.env 2>/dev/null; echo "Done. Each new file still has the example's placeholder secrets."
+env-all: ## Write every missing service .env (passwords generated) and add keys new in each .env.example
+	@$(HS) env $(notdir $(patsubst %/.env.example,%,$(wildcard services/*/.env.example)))
 
 env-check: ## List services that have no .env yet, and fix .env permissions (600)
 	@chmod 600 .env services/*/.env 2>/dev/null || true
@@ -238,6 +231,24 @@ firewall-close: ## Close a port inbound: make firewall-close PORT=3389/tcp
 firewall-allow-lan: ## Trust your LAN subnet (direct access without the VPN): LAN=192.168.1.0/24
 	@[ -n "$(LAN)" ] || { echo "LAN=<subnet> needed, e.g. LAN=192.168.1.0/24"; exit 1; }
 	@$(FW) allow-lan $(LAN)
+
+# ── Your stack ──────────────────────────────────────────────────────────────
+##@ Your stack (stack.toml, written by setup; ENV=dev|prod, ARGS="...")
+.PHONY: setup plan why start stop add remove
+setup: ## Guided setup: five questions, then every .env written and the apps started [ARGS="--answers stack.toml"]
+	$(HS) setup $(ARGS)
+plan: ## What would start and why, memory against RAM [s="apps" or a quick start: me|family|company|developer]
+	$(HS) plan $(s) $(ARGS)
+why: ## Why an app runs (or would): in your stack, the base, needed by or support of another app, e.g. make why s=clamav
+	$(HS) why $(s)
+start: ## Start everything in your stack, in order (what is running is left alone)
+	$(HS) start --env $(ENV) $(ARGS)
+stop: ## Stop every app in your stack, snapshots first (the base stays up) [ARGS="--no-backup --with-dependents"]
+	$(HS) stop --env $(ENV) $(ARGS)
+add: ## Add apps to your stack and start them, e.g. make add s=jellyfin
+	$(HS) add $(s) --env $(ENV) $(ARGS)
+remove: ## Take apps out of your stack and stop them (data kept), e.g. make remove s=jellyfin
+	$(HS) remove $(s) --env $(ENV) $(ARGS)
 
 # ── Services ────────────────────────────────────────────────────────────────
 ##@ Services (s="svc ..." | g=<group> | t=<tier>, ENV=dev|prod, ARGS="...")

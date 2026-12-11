@@ -17,6 +17,8 @@ TODO.md
 .claude
 .agents
 .env
+# Your setup answers (homeserver.py setup): saved in host snapshots with the root .env
+stack.toml
 # a config file 'restore --with-config' replaced (homeserver.py restore_config_archive) — holds secrets
 *.pre-restore-*
 *.restore-part
@@ -30,6 +32,8 @@ sync.env
 # grouping (homeserver.py, services/landing/index.html both read it) — must
 # override the blanket *.json ignore above or it silently never gets committed.
 !services.json
+# setup.json: the goals and quick starts homeserver.py setup offers (same reason)
+!setup.json
 !.vscode/settings.json
 # Grafana's provisioned-as-code dashboards — checked in so they survive a
 # fresh clone/install instead of only existing in a running service_data/.

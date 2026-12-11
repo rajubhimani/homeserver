@@ -162,6 +162,18 @@ Backing-service endpoints use the same variable names in every service, defaulti
 - Excluded on purpose: the backing containers themselves and their setup jobs (MinIO bucket init, MongoDB replica-set init), and Supabase, a tested upstream set whose managed equivalent is Supabase Cloud.
 - **Install-time-only settings:** a few apps copy the database host into their own config at first install, so changing `.env` alone doesn't move them. Nextcloud uses `config.php`'s `dbhost` (`occ config:system:set dbhost --value=…`). OrangeHRM's is set through its web installer. Each service doc's move section says so.
 
+### Setup facts (`services.json`, `setup.json`)
+
+So `setup`, `start` and `plan` ([18 — Guided setup](18-guided-setup.md)) handle a new app, give its `services.json` entry what applies:
+
+- `needs`: apps that must run first (its hostname sits behind Authentik: `["authentik"]`). Shared databases stay in `shared_db`.
+- `comes_with`: support that belongs to it and starts with it in every profile (Nextcloud: ClamAV, OnlyOffice, Whiteboard). With `unhook`: the command that switches off the app's side when that support is taken out.
+- `uses`: apps it talks to but can run without (`["mailpit"]` for email, `["ntfy"]` for alerts). The plan warns when they're missing.
+- `first_run`: when the first visitor becomes admin, the app's own local check: `{"port": 9000, "path": "/api/users/admin/check", "done_status": 204}`, or `"done_false": "<json key>"`. Only add it once the check is confirmed live.
+- `idle_mb`: measured idle memory (the same number as in its doc).
+
+Then put it in a goal in `setup.json` (see [18](18-guided-setup.md#adding-a-goal-or-an-app)). `tests/test_stack.py` fails until it is offered somewhere.
+
 ### Config rules (`# @check` lines)
 
 `.env.example` is the schema the start-up config check reads ([15 — Starting services](15-starting-services.md#what-happens-automatically-during-any-start)). There's no second copy in code. A `# @check` line in the comments directly above a key adds rules for that key:
@@ -181,6 +193,8 @@ APP_KEY=PLEASE_CHANGE_ME_32_CHARACTERS_X
 | `one-of=a,b,c` | one of the listed values |
 | `pattern=REGEX` | a full match (no spaces; write `\s`) |
 | `path-exists` | an existing file or folder (relative paths start at the service folder) |
+
+A value only the user can give gets `# @ask <question>` (setup asks for it), or `# @ask later <where to make it>` when it exists only once the app runs; the settings writer leaves both empty instead of generating them ([18](18-guided-setup.md#settings-that-write-themselves)).
 
 Rules apply to non-empty values; add `required` to forbid empty. Secrets get a placeholder value from the list above, so a copied `.env` can't start until it's filled in. **Every placeholder needs a strength or format rule as well as `required`**, or `123` would pass: `min-len=32` for generated secrets (database passwords, app keys, JWT secrets), `min-len=16` for passwords a person types, and `len=`/`pattern=` where the app needs an exact form (Laravel `APP_KEY` `pattern=base64:[A-Za-z0-9+/]{43}=`, Supabase's JWTs, ntfy `tk_` tokens). Check that the generate command in the comment meets the rule. `tests/test_config_check.py` fails on a placeholder with only `required`. A misspelled rule fails the check, and `tests/test_config_check.py` checks that every `@check` line in the repo parses and that each example value passes its own rules.
 

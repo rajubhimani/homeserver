@@ -21,6 +21,7 @@
   - [13 — Auth Posture](/docs/13-auth-posture.md "Which services have real accounts, a shared password, or no login at all — and Authentik forward-auth candidacy")
   - [14 — Service Comparison](/docs/14-service-comparison.md "Overlapping apps grouped side by side with memory cost and version currency — what to prune")
   - [15 — Starting & Stopping Services](/docs/15-starting-services.md "Every way to start/stop services — up, tiers, groups, restart, update, precreate, restore, reset — and what happens automatically")
+  - [18 — Guided Setup and Your Stack](/docs/18-guided-setup.md "Five questions, every .env written, then setup, add, remove, start, stop and status for your own stack")
   - [Docker Cheatsheet](/docs/docker-cheatsheet.md "Images, containers, volumes, networks, cleanup commands")
   - [Docker Resource Limits](/docker/README.md "Cap the Docker daemon's total CPU, memory, and disk usage on the host")
 

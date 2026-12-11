@@ -11,6 +11,21 @@ uv run homeserver.py <dev|prod> <action> <target> [flags]
 - **`make`** wraps the same commands: `make up-core` = `homeserver.py $HOMESERVER_ENV up core`, `make up s="a b"`, `make restart g=notes`, `make down s=x ARGS=--no-backup`, `make restore s=x SNAP=<ts>`; `ENV=prod` overrides `HOMESERVER_ENV` from the root `.env`. `make -n <target>` prints the exact command. Full list: `make help`.
 - **Targets** can be one or more service names, a tier keyword (`min`, `core`, `monitoring`, `daily`, `browser`, `office`, `automation-ai`, `extra`, `all`), `group:<category-or-subcategory>`, or a bundle name such as `browser`.
 
+## Your stack (setup, start, stop, add, remove)
+
+`uv run homeserver.py setup` answers five questions and saves them in `stack.toml`. From then on these commands run the whole server, and need no `dev`/`prod` (they use `HOMESERVER_ENV` from the root `.env`, which setup sets to `prod`; `--env dev|prod` overrides it). Full guide: [18 — Guided setup](18-guided-setup.md).
+
+| Command | What it does |
+|---|---|
+| `setup [--answers stack.toml] [--yes] [--no-start]` | The guided first run: questions, plan, every `.env` written, then `start`. `--answers` reads the answers from a file and asks nothing. |
+| `start [--no-wg]` | Starts the base and every app in your stack with what each needs and comes with, in order. Running apps are left alone. Opens held first-run hostnames whose admin now exists. |
+| `stop [--no-backup] [--with-dependents]` | Stops your stack's apps, a snapshot each, then the shared databases nothing uses. The base stays. Refuses when a running app outside the stack needs one of them, unless `--with-dependents`. |
+| `add <app ...>` | Shows the plan, adds the apps to `stack.toml`, writes their `.env`, starts them. |
+| `remove <app ...> [--no-backup] [--with-dependents]` | Takes them out of `stack.toml` and stops them (data kept). Support asks first and switches off its app's hook. |
+| `plan [quick start \| app ...]` | What would start and why, settings to write, values you must give, memory against RAM. Starts nothing. |
+| `why <app>` | Why it runs: in your stack, the base, needed by or support of another app. |
+| `env <app ...>` | Writes the app's `.env` from its example (passwords generated), or adds the keys it is missing. Never changes a value. |
+
 ## Commands that start services
 
 | Command | What it does |
