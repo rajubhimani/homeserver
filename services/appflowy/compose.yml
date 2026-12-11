@@ -106,7 +106,10 @@ services:
       # search_path is scoped to this connection string only (not the DB role) so it
       # doesn't affect AppFlowy Cloud's migrations, which assume unqualified names
       # resolve to public — see appflowy-cloud's APPFLOWY_DATABASE_URL below.
-      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?options=-c%20search_path%3Dauth%2Cpublic
+      # "?search_path=auth" is upstream's form (AppFlowy-Cloud deploy.env GOTRUE_DATABASE_URL). The libpq-style
+      # "?options=-c search_path=..." used before is refused by this image's pgx v5 driver: gotrue exited before
+      # creating the auth schema, and appflowy-cloud's migrations then failed on 'schema "auth" does not exist'.
+      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?search_path=auth
       GOTRUE_SITE_URL: https://appflowy.${DOMAIN}
       GOTRUE_URI_ALLOW_LIST: "https://appflowy.${DOMAIN}/**,appflowy-flutter://**"
       GOTRUE_DISABLE_SIGNUP: "false"

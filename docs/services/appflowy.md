@@ -62,7 +62,9 @@ GoTrue's own migrations always fully-qualify their schema (`{{Namespace}}.users`
 
 AppFlowy Cloud (the Rust service)'s sqlx migrations, on the other hand, assume unqualified names resolve to `public` — a later migration hardcodes `public.af_user`. Since both services share the same DB role, a role-wide `ALTER ROLE ... SET search_path` (an earlier version of this setup) forces one choice for both and breaks the other.
 
-**Fix:** scope `search_path=auth,public` to **only** GoTrue's own connection string via the Postgres URI's `options` param (`?options=-c%20search_path%3Dauth%2Cpublic` on `GOTRUE_DB_DATABASE_URL`), leaving `APPFLOWY_DATABASE_URL` (and the role default) at plain `public`. This is baked directly into `GOTRUE_DB_DATABASE_URL` in `compose.yml`, so it applies automatically on every start — no init script involved.
+**Fix:** scope `search_path=auth` to **only** GoTrue's own connection string: `?search_path=auth` on `GOTRUE_DB_DATABASE_URL`, the form AppFlowy-Cloud's own `deploy.env` uses for `GOTRUE_DATABASE_URL` (pgx sends it as a session setting at connect), leaving `APPFLOWY_DATABASE_URL` (and the role default) at plain `public`. This is baked directly into `GOTRUE_DB_DATABASE_URL` in `compose.yml`, so it applies automatically on every start — no init script involved.
+
+**Changed 2026-12-11.** This used libpq's `?options=-c%20search_path%3Dauth%2Cpublic` form until the live test: gotrue 0.22.7 moved to the pgx v5 driver, which refuses that parameter, so gotrue exited before creating the `auth` schema and appflowy-cloud crash-looped on `schema "auth" does not exist`. Upstream's `?search_path=auth` fixes both.
 
 ### Migration tracking split — applies when upgrading or after container recreation on an existing DB
 
@@ -73,7 +75,7 @@ AppFlowy uses two migration trackers:
 | GoTrue | `schema_migrations` | `auth` (pre-seeded 55 rows) and `public` (full 70 rows) |
 | AppFlowy Cloud | `_sqlx_migrations` | `auth` (pre-seeded 8 rows) and `public` (full 144 rows) |
 
-After setting `search_path=auth,public` on an existing DB, both services find the incomplete `auth.*` tables first and try to re-run already-applied migrations → GoTrue fails with `column "client_id" does not exist`, AppFlowy Cloud fails with `trigger "af_workspace_after_insert" already exists`.
+After setting `search_path` on an existing DB, both services find the incomplete `auth.*` tables first and try to re-run already-applied migrations → GoTrue fails with `column "client_id" does not exist`, AppFlowy Cloud fails with `trigger "af_workspace_after_insert" already exists`.
 
 **Fix:** sync both migration tables, then restart:
 

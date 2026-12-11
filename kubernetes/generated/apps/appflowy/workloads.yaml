@@ -320,7 +320,7 @@ spec:
         - name: API_EXTERNAL_URL
           value: https://appflowy.$(DOMAIN)/gotrue
         - name: GOTRUE_DB_DATABASE_URL
-          value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)?options=-c%20search_path%3Dauth%2Cpublic
+          value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)?search_path=auth
         - name: GOTRUE_DB_DRIVER
           value: postgres
         - name: GOTRUE_DISABLE_SIGNUP
