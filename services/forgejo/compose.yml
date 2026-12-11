@@ -79,6 +79,11 @@ services:
   forgejo-runner-register:
     image: codeberg.org/forgejo/forgejo:16.0.7
     container_name: forgejo-runner-register
+    deploy:
+      resources:
+        limits:
+          # One short forgejo-cli call that registers the runner and exits.
+          memory: 256M
     restart: "no"
     env_file: .env
     environment: *forgejo-env
