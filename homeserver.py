@@ -208,6 +208,26 @@ def service_path(service: str, key: str) -> Path | None:
     return _under_data_dir(p.relative_to(LEGACY_DATA_DIR)) if p.is_relative_to(LEGACY_DATA_DIR) else p
 
 
+_MOUNT_BELOW = re.compile(r"\$\{(\w+)[^}]*\}/([^:\s\"']+):")
+
+
+def mounted_subfolders(service: str, compose_texts: list[str]) -> list[Path]:
+    """Host folders a compose file bind-mounts below one of the service's path settings (${DATA_ROOT}/home:...).
+    Docker creates a missing bind source as root, which an image running as uid 1000 then can't write (code-server
+    crash-looped on its root-owned home); 'up' creates these as the host user first, as it does the roots. A source
+    with a file extension (${DATA_ROOT}/cert.p12) is a file the user provides, so it is left alone."""
+    keys = set(managed_path_keys(service))
+    found: list[Path] = []
+    for text in compose_texts:
+        for key, rest in _MOUNT_BELOW.findall(text):
+            if key not in keys or Path(rest).suffix:
+                continue
+            root = data_root_for(service) if key == "DATA_ROOT" else service_path(service, key)
+            if root:
+                found.append(root / rest)
+    return found
+
+
 def data_root_for(service: str) -> Path:
     """Where a service's DATA_ROOT lives on the host: a custom DATA_ROOT from its .env, else the automatic
     SERVICE_DATA_ROOT/<service>. Every caller (compose's DATA_ROOT, backup, restore, reset, mount check) goes
@@ -3166,6 +3186,8 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
     for key in managed_path_keys(service):
         if key != "DATA_ROOT" and any("${" + key in t for t in texts) and (p := service_path(service, key)):
             p.mkdir(parents=True, exist_ok=True)
+    for folder in mounted_subfolders(service, texts):
+        folder.mkdir(parents=True, exist_ok=True)
 
     if profile:
         info(f"Starting {service} ({env}) --profile {profile}...")

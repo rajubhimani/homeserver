@@ -13,7 +13,7 @@
 cp services/code-server/.env.example services/code-server/.env
 # set PASSWORD (or HASHED_PASSWORD, leaving PASSWORD empty)
 mkdir -p service_data/data/code-server/home/{.cache,.ssh,project} service_data/cache/code-server/{docker,home-cache}
-chmod 700 service_data/data/code-server/ssh
+chmod 700 service_data/data/code-server/home/.ssh
 uv run homeserver.py dev up code-server   # first start builds the image (code-server + Docker CLI)
 ```
 
@@ -62,7 +62,7 @@ Details that make it work:
 - **Default dotfiles:** a bind mount starts empty and hides the image's `.bashrc`/`.profile`, so `/entrypoint.d/10-persist.sh` (`services/code-server/persist.sh`) copies them from `/etc/skel` at each start, never overwriting an existing file, and sets `~/.ssh` to mode 700.
 - **Ownership:** the folder is owned by uid 1000 on the host (you), the same user the container runs as, so there is nothing to `chown`.
 - **Caches are separate:** `~/.cache` (uv, npm, pip downloads) is its own mount, `service_data/cache/code-server/home-cache/` (`CACHE_ROOT`), so it stays out of snapshots. Deleting it only costs a re-download.
-- **Pre-create the mount points** on the host (the `mkdir` in Setup): Docker would otherwise create `home/.cache` and `home/project` owned by root. `home/project` is just the mount point for the workspace, it stays empty on the host.
+- **`up` creates `home/` as your user** (since 2026-12-11; the fresh-start test found the editor crash-looping on `mkdir /home/coder/.config: permission denied` when Docker had created it root-owned). **Still pre-create the mount points inside it** (the `mkdir` in Setup): Docker would otherwise create `home/.cache` and `home/project` owned by root. `home/project` is just the mount point for the workspace, it stays empty on the host.
 - **Snapshots contain secrets:** the home folder holds SSH private keys and login tokens (gh, Claude), and it is in the service's snapshots, so keep `service_data/backup/code-server/` private. It also holds the extensions (a few hundred MB), which is why the cache is split out.
 - **A shadowing gotcha:** a tool copied into `~/.local/bin` takes priority over the image's baked copy. Avoid uv's install script and bump `UV_VERSION` instead.
 - Installing an apt package in the terminal is **not** persistent (system paths are in the image); add it to `DEV_PACKAGES` and rebuild.

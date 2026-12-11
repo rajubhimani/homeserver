@@ -212,3 +212,16 @@ def test_require_path_stops_a_tool_that_needs_an_unset_one(monkeypatch):
     unset(monkeypatch, "BACKUP_ROOT")
     with pytest.raises(SystemExit, match="BACKUP_ROOT"):
         hs.require_path("BACKUP_ROOT")
+
+
+def test_up_creates_folders_mounted_below_a_path_setting(fake, cli):
+    # code-server mounts ${DATA_ROOT}/home: Docker created it root-owned and the editor (uid 1000) crash-looped
+    # on "mkdir /home/coder/.config: permission denied". 'up' now creates it as the host user first.
+    cli("dev", "up", "code-server")
+    assert (hs.data_root_for("code-server") / "home").is_dir()
+
+
+def test_up_leaves_file_mounts_to_the_user(fake, cli):
+    # documenso mounts ${DATA_ROOT}/cert.p12, a file the user provides: a folder by that name would block it.
+    cli("dev", "up", "documenso")
+    assert not (hs.data_root_for("documenso") / "cert.p12").exists()
