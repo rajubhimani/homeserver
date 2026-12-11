@@ -87,6 +87,9 @@ spec:
         - name: v-onlyoffice-data
           mountPath: /var/lib/onlyoffice
           subPath: lib
+        - name: v-onlyoffice-data
+          mountPath: /usr/share/fonts/truetype/custom
+          subPath: fonts
         securityContext:
           allowPrivilegeEscalation: false
       volumes:

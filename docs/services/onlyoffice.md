@@ -76,11 +76,12 @@ The image ships its own standalone demo/sandbox editor at `/example/` (own isola
 
 ## Data paths
 
-Three bind-mounted subdirectories under `DATA_ROOT` (`service_data/data/onlyoffice/`), matching ONLYOFFICE's own documented Docker volume layout:
+Four bind-mounted subdirectories under `DATA_ROOT` (`service_data/data/onlyoffice/`), matching ONLYOFFICE's own documented Docker volume layout:
 
 - `data/` → `/var/www/onlyoffice/Data` — server certificates/keys used internally by the Document Server.
 - `log/` → `/var/log/onlyoffice` — application logs.
 - `lib/` → `/var/lib/onlyoffice` — converted-file cache.
+- `fonts/` → `/usr/share/fonts/truetype/custom` — your own fonts (drop `.ttf`/`.otf` files in and restart). It is the image's fourth `VOLUME`; until 2026-12-11 it wasn't mapped and each run left an anonymous volume.
 
 No database — unlike most services in this stack, the Community Edition documentserver image bundles its own internal Postgres/RabbitMQ/Redis inside the single container rather than needing sibling containers, so there's nothing else in `compose.yml` beyond the one `onlyoffice` service.
 
