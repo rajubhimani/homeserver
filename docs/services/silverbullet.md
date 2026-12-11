@@ -10,12 +10,20 @@
 ## Setup
 
 ```bash
-cp services/silverbullet/.env.example services/silverbullet/.env
-# set SB_USER to username:password
+cp services/silverbullet/.env.example services/silverbullet/.env   # nothing to fill in for a fresh install
 uv run homeserver.py dev up silverbullet
 ```
 
-Open `https://silverbullet.<domain>/` (or `http://<host>:8113` in dev) and log in with the `SB_USER` credentials.
+**Then create the admin account straight away.** SilverBullet 3.x keeps accounts in its Dashboard (`users.json` in
+the data folder). A fresh server opens a **setup wizard** at `/.setup/`, and its first visitor creates the
+administrator, then the first space ([upstream: Setup wizard](https://github.com/silverbulletmd/silverbullet/blob/3.0.1/docs/Administration/Server/Dashboard.md)).
+Upstream has no command-line way to do this, and this service isn't behind Authentik. So finish the wizard on
+`http://<host>:8113` right after the first start, before `https://silverbullet.<domain>/` is reachable from the
+internet: until then, anyone who opens the site could claim the admin account. Every other page redirects to
+`/.setup/` until it is done (the 2026-12-11 test saw exactly that).
+
+`SB_USER` in `.env` is **not** a login any more: 3.0 ignores it on a fresh install and reads it only during the
+one-time 2.x migration below.
 
 ## Version 3 (2026-11-29: 2.12.1 → 3.0.1)
 
@@ -25,7 +33,7 @@ Open `https://silverbullet.<domain>/` (or `http://<host>:8113` in dev) and log i
 
 ## Registration
 
-None — single space, single basic-auth login set via `SB_USER` in `.env` (format `username:password`). No public signup exists to toggle.
+None by default. Accounts are created by an administrator in the Dashboard; the first one comes from the setup wizard (see Setup). There is no public signup.
 
 ## Installing it as an app (PWA)
 
@@ -35,7 +43,7 @@ SilverBullet is a Progressive Web App — installing it once makes it behave lik
 - **iOS (Safari):** Share button → **Add to Home Screen**.
 - **Android (Chrome):** browser menu → **Add to Home Screen** / **Install app**.
 
-Either way, log in with the same `SB_USER` credentials — the installed app is just a chrome-less wrapper around the same login-gated page, not a separate account or a second space.
+Either way, log in with your Dashboard account — the installed app is just a chrome-less wrapper around the same login-gated page, not a separate account or a second space.
 
 ## Using it day to day
 
