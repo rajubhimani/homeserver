@@ -257,7 +257,8 @@
           "whiteboard"
         ]
       },
-      "idle_mb": 181
+      "idle_mb": 181,
+      "after_start": "services/nextcloud/configure-family-apps.py"
     },
     {
       "slug": "onlyoffice",

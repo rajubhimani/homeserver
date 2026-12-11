@@ -23,7 +23,7 @@ spec:
         homeserver/service: landing
         app.kubernetes.io/name: landing
       annotations:
-        homeserver/config-sha256: 6a1d786a022d51f664359c5e17b9c0f4aac0a6c4033bcb36cc22d804a496de27
+        homeserver/config-sha256: 4720c2d99678166c8496da11fe6e9ad3e6fd83863821b66ce35440c828118775
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false

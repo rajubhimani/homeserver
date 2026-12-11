@@ -25,6 +25,9 @@ def home(fake, tmp_path, monkeypatch):
     monkeypatch.setattr(hs, "STACK_FILE", root / "stack.toml")
     monkeypatch.setattr(hs, "write_stack_envs", lambda services, answers, overrides: None)
     monkeypatch.setattr(hs, "first_run_done", lambda service: True)
+    wired: list[str] = []
+    monkeypatch.setattr(hs, "run_after_start", wired.append)
+    monkeypatch.setattr(hs, "WIRED_IN_TEST", wired, raising=False)
     return root
 
 
@@ -102,6 +105,9 @@ def test_start_stop_add_remove(home, cli, fake):
         assert svc in fake.running, svc
     events = [e[1] for e in fake.events if e[0] == "up"]
     assert events.index("nextcloud") < events.index("whiteboard")
+    assert hs.WIRED_IN_TEST == ["nextcloud"]  # connected to its support right after the start
+    assert cli("start") == 0
+    assert hs.WIRED_IN_TEST == ["nextcloud"]  # nothing new started: not run again
 
     assert cli("add", "jellyfin") == 0
     assert "jellyfin" in fake.running and st.load_stack(hs.STACK_FILE).add == ["jellyfin"]
@@ -128,6 +134,14 @@ def test_stop_refuses_to_leave_a_trial_app_hanging(home, cli, fake):
     assert "authentik" in fake.running
     assert cli("stop", "--no-backup", "--with-dependents") == 0
     assert "authentik" not in fake.running and "code-server" not in fake.running
+
+
+def test_removed_support_stays_switched_off_after_wiring(home, cli, fake):
+    save(st.Stack(goals=["files"], choices={"files": ["cloud"]}, remove=["clamav"]))
+    assert cli("start") == 0
+    assert "clamav" not in fake.running and hs.WIRED_IN_TEST == ["nextcloud"]
+    unhooks = [c["cmd"] for c in fake.exec_calls if c["container"] == "nextcloud"]
+    assert unhooks == [["runuser", "-u", "www-data", "--", "php", "occ", "app:disable", "files_antivirus"]]
 
 
 def test_no_wg_keeps_wg_easy_out_of_the_base(home, cli, fake, monkeypatch):

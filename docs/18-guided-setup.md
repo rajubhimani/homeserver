@@ -48,7 +48,7 @@ A quick start decides which apps you want, never whether they are safe or work f
 | Paperless | Tika and Gotenberg, inside its own compose file: reads office documents and emails ([paperless](services/paperless.md)) |
 | Every server | Uptime Kuma and ntfy: a phone alert when anything stops |
 
-Nextcloud's side of the wiring (its antivirus, ONLYOFFICE and Whiteboard apps) is set by `uv run services/nextcloud/configure-family-apps.py` once its admin account exists ([05 — Nextcloud](05-nextcloud.md)).
+Nextcloud's side of the wiring (its antivirus, ONLYOFFICE and Whiteboard apps) is done for you: `start` and `add` run `services/nextcloud/configure-family-apps.py` (`after_start` in `services.json`) whenever Nextcloud or one of its support services has just started. Without it Nextcloud downloads office files instead of opening them. It runs without prompts, so its optional cleanup of enterprise apps is skipped; run the script by hand for that ([05 — Nextcloud](05-nextcloud.md)). Support you took out stays switched off on Nextcloud's side afterwards.
 
 `remove clamav` asks first and says what Nextcloud loses. It also switches off Nextcloud's antivirus app (`occ app:disable files_antivirus`), so uploads keep working, unscanned. The same goes for OnlyOffice and Whiteboard.
 

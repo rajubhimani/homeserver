@@ -4973,7 +4973,24 @@ def hold_new_first_runs(services: list[str]) -> None:
             set_held(svc, hold=True)
 
 
-def start_services(services: list[str], env: str, label: str) -> int:
+def run_after_start(service: str) -> bool:
+    """Run the app's own wiring script (services.json "after_start"), which connects it to its support (Nextcloud:
+    its ONLYOFFICE, Whiteboard and antivirus apps). Without a terminal it changes nothing else (no prompts)."""
+    script = BASE_DIR / _entry(service)["after_start"]
+    info(f"{service}: connecting it to its support ({script.relative_to(BASE_DIR)})...")
+    proc = subprocess.run([sys.executable, str(script)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if proc.returncode == 0:
+        success(f"{service}: connected to {', '.join(APP_FACTS[service].comes_with) or 'its support'}")
+        return True
+    last = ((proc.stdout + proc.stderr).strip().splitlines() or ["no output"])[-1]
+    warn(f"{service}: could not connect it yet ({last}); run it by hand once {service} is set up:"
+         f" uv run {script.relative_to(BASE_DIR)}")
+    return False
+
+
+def start_services(services: list[str], env: str, label: str, removed: list[str] | None = None) -> int:
+    """Start what isn't running, connect apps to their support, open first-run hostnames whose admin exists.
+    `removed`: support the user took out; its app's side stays switched off after the wiring script."""
     running = set(get_running_services())
     todo = [s for s in services if s not in running]
     if todo:
@@ -4981,6 +4998,15 @@ def start_services(services: list[str], env: str, label: str) -> int:
         run_list(do_up, todo, env, None, label)
     else:
         success("everything is already running")
+    up = set(get_running_services())
+    for svc in services:  # an app whose own containers or support just started gets (re)connected to its support
+        if _entry(svc).get("after_start") and svc in up and ({svc, *APP_FACTS[svc].comes_with} & set(todo)):
+            run_after_start(svc)
+            for gone in set(removed or ()) & set(APP_FACTS[svc].comes_with):
+                if cmd := _entry(svc).get("unhook", {}).get(gone):
+                    ok, _, err = BACKEND.db_exec(svc, cmd)
+                    (info if ok else warn)(f"{svc}: kept {gone}'s side off (taken out of your stack)" if ok
+                                           else f"{svc}: could not switch off {gone}'s side: {err.strip()[:200]}")
     guard_first_runs(services, env)
     return 1 if RUN_FAILED else 0
 
@@ -5092,7 +5118,7 @@ def do_start(argv: list[str]) -> int:
     plan = stack_plan(stk, catalog)
     services = [*stack_base(stk), *plan.order]
     write_stack_envs(services, {}, stacklib.stack_env(stk, catalog))
-    return start_services(services, env, "Stack start")
+    return start_services(services, env, "Stack start", stk.remove)
 
 
 def _stop(targets: list[str], env: str, keep: list[str], flags: dict[str, bool], label: str) -> int:
@@ -5140,7 +5166,7 @@ def do_add(argv: list[str]) -> int:
     save_stack(stk)
     services = [*stack_base(stk), *plan.order]
     write_stack_envs(services, ask_values(services), stacklib.stack_env(stk, catalog))
-    return start_services(services, env, f"Add {' '.join(names)}")
+    return start_services(services, env, f"Add {' '.join(names)}", stk.remove)
 
 
 def do_remove(argv: list[str]) -> int:
