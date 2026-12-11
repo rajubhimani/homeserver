@@ -795,7 +795,15 @@ def convert(svc: str) -> dict[str, list[dict]]:
                     u = str(ds["user"]).split(":")
                     ic["securityContext"] = {"runAsUser": int(u[0]), **({"runAsGroup": int(u[1])} if len(u) > 1 else {})}
                 imounts = []
+                dmo_all = (ov_c.get(cname[dep]) or {}).get("mounts") or {}
                 for dm in ds.get("volumes") or []:
+                    dmo = dmo_all.get(dm["target"]) or {}
+                    if dmo.get("skip"):
+                        # Same override as an app container's (rocketchat-mongodb-init: a mount Compose needs
+                        # only to name the image's VOLUME; a pod has no anonymous volumes to avoid).
+                        if not dmo.get("reason"):
+                            raise GenError(f"{where}: overrides mounts skip on {cname[dep]} {dm['target']} needs a reason")
+                        continue
                     dkind, dkey = classify_mount(dm, svc)
                     if dkind in ("repo-dir", "repo-file"):
                         # A one-shot step reading repo content (e.g. airflow-init's

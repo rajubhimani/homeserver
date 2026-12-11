@@ -39,7 +39,7 @@ flowchart TD
 
 The oplog tail is why this needs a replica set at all — a standalone MongoDB has no oplog to tail, even for a single Rocket.Chat instance.
 
-**Two named volumes, not one** — MongoDB's official image declares `VOLUME` at both `/data/db` *and* `/data/configdb`; mounting only the first leaks an anonymous volume for the second on every container recreation (confirmed via `docker inspect`, same class of bug this stack's `homeserver-postgres` skill warns about for mismatched Postgres `VOLUME` paths). Both are named volumes here (`rocketchat-mongodb`, `rocketchat-mongodb-configdb`).
+**Two named volumes, not one** — MongoDB's official image declares `VOLUME` at both `/data/db` *and* `/data/configdb`; mounting only the first leaks an anonymous volume for the second on every container recreation (confirmed via `docker inspect`, same class of bug this stack's `homeserver-postgres` skill warns about for mismatched Postgres `VOLUME` paths). Both are named volumes here (`rocketchat-mongodb`, `rocketchat-mongodb-configdb`). The one-shot `mongodb-init` (the same image, used only for `mongosh`) mounts them too, as Rocket.Chat's own `compose.database.yml` does for its init container: without them each run left two anonymous volumes (found by the 2026-12-11 test). On Kubernetes `kubernetes/overrides/rocketchat.yaml` skips those two mounts, since a pod makes no anonymous volumes.
 
 File uploads (`/app/uploads`, also a declared `VOLUME` on the Rocket.Chat image itself) are bind-mounted under `DATA_ROOT/uploads` instead, following this stack's normal app-data convention.
 
