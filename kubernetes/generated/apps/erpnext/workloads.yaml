@@ -49,6 +49,8 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
@@ -115,12 +117,17 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -169,6 +176,8 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
@@ -214,12 +223,17 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -350,6 +364,8 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
@@ -373,12 +389,17 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -427,6 +448,8 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
@@ -450,12 +473,17 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -613,6 +641,8 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
@@ -634,12 +664,17 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -688,6 +723,8 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
@@ -719,11 +756,16 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate

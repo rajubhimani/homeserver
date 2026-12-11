@@ -12,6 +12,7 @@ x-bench-defaults: &bench_defaults
   env_file: .env
   volumes:
     - erpnext-sites:/home/frappe/frappe-bench/sites
+    - erpnext-logs:/home/frappe/frappe-bench/logs
   networks:
     - homeserver
 
@@ -110,6 +111,7 @@ services:
         bench set-config -g chromium_path /usr/bin/chromium-headless-shell;
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
+      - erpnext-logs:/home/frappe/frappe-bench/logs
     depends_on:
       erpnext-db:
         condition: service_healthy
@@ -213,6 +215,7 @@ services:
         fi
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
+      - erpnext-logs:/home/frappe/frappe-bench/logs
     depends_on:
       erpnext-configurator:
         condition: service_completed_successfully
@@ -246,6 +249,7 @@ services:
       CLIENT_MAX_BODY_SIZE: 50m
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
+      - erpnext-logs:/home/frappe/frappe-bench/logs
     # Starts only once the site exists, so its /api/method/ping check never
     # runs against a site-less fresh install (that's what showed this
     # container "unhealthy" after the 2026-10-02 reset).
@@ -267,6 +271,9 @@ services:
 
 volumes:
   erpnext-sites:
+  # The image declares sites and logs as VOLUME; frappe_docker's pwd.yml names both. Without this every
+  # container left an anonymous logs volume (found by the 2026-12-11 test).
+  erpnext-logs:
   erpnext-db-data:
   erpnext-valkey-queue-data:
 
