@@ -5071,6 +5071,8 @@ def do_why(argv: list[str]) -> int:
     users = stacklib.needed_by(app, APP_FACTS, running)
     if users:
         print(f"  running apps that need it or have it as support: {', '.join(users)}")
+    if replaces := _entry(app).get("replaces"):
+        print(f"  instead of: {replaces}")
     f = APP_FACTS[app]
     for label, items in (("needs", f.needs), ("comes with", f.comes_with), ("uses", f.uses)):
         if items:
@@ -5304,11 +5306,13 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     while True:
         for i, g in enumerate(catalog.goals, 1):
             mark = "x" if g.id in ticked else " "
-            extra = ""
+            picked = g.choice(new.choices.get(g.id) if new.choices.get(g.id) in {c.id for c in g.choices} else None)
+            instead = ", ".join(dict.fromkeys(r for a in picked.apps if (r := _entry(a).get("replaces"))))
+            extra = f"  · instead of {instead}" if instead and len(g.choices) == 1 else ""
             if g.id in ticked:
                 apps = g.choice(new.choices.get(g.id) if new.choices.get(g.id) in {c.id for c in g.choices} else None).apps
                 support = [c for a in apps for c in APP_FACTS[a].comes_with]
-                extra = f"  (comes with {', '.join(support)})" if support else ""
+                extra += f"  (comes with {', '.join(support)})" if support else ""
                 chosen = {a for gid in ticked for a in catalog.goal(gid).choice(
                     new.choices.get(gid) if new.choices.get(gid) in {c.id for c in catalog.goal(gid).choices} else None).apps}
                 pairs = [f"{other} (tick {goal_of[other]})" if other in goal_of else other
@@ -5328,7 +5332,8 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
             continue
         print(f"\n  {BOLD}{g.label}: {g.question or 'which one?'}{RESET}")
         for i, c in enumerate(g.choices, 1):
-            print(f"    ({i}) {c.label}")
+            instead = ", ".join(dict.fromkeys(r for a in c.apps if (r := _entry(a).get("replaces"))))
+            print(f"    ({i}) {c.label}" + (f"  · instead of {instead}" if instead else ""))
         ids = [c.id for c in g.choices]
         default = str(ids.index(new.choices[gid]) + 1) if new.choices.get(gid) in ids else "1"
         pick = _pick_numbers(_ask("  Pick one", default), len(ids))

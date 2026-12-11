@@ -41,7 +41,7 @@ def test_set_root_env_replaces_in_place_and_appends(home):
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
 
 
-def test_setup_questions(home, tmp_path, monkeypatch):
+def test_setup_questions(home, tmp_path, monkeypatch, capsys):
     answers = {
         "Pick one": "2",  # family
         "How many people": "",
@@ -70,6 +70,9 @@ def test_setup_questions(home, tmp_path, monkeypatch):
     assert stack.choices["files"] == "cloud"
     assert root_set["DOMAIN"] == "home.test" and root_set["WG_TUNNEL"] == "off"
     assert (tmp_path / "d").is_dir() and (tmp_path / "b").is_dir()
+    shown = capsys.readouterr().out
+    assert "Back up photos and videos from phones  · instead of Google Photos" in shown  # services.json "replaces"
+    assert "(Nextcloud)  · instead of Google Drive" in shown
 
 
 def test_setup_answers_need_the_root_paths(home, cli, tmp_path):
