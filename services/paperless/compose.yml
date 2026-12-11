@@ -20,6 +20,55 @@ services:
     networks:
       - homeserver
 
+  # Office documents (Word, Excel, PowerPoint and their LibreOffice
+  # counterparts) and .eml emails: Tika extracts the text, Gotenberg turns the
+  # file into a PDF. Both as in paperless-ngx's own
+  # docker/compose/docker-compose.postgres-tika.yml (same images, same flags,
+  # same internal-only network); the tags are the newest patch of the major
+  # version that file pins (gotenberg 8.38, tika 3.3.1.0).
+  paperless-gotenberg:
+    image: gotenberg/gotenberg:8.40.0
+    container_name: paperless-gotenberg
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    restart: unless-stopped
+    # Upstream's comment: the chromium route converts .eml files; no external
+    # content such as tracking pixels or JavaScript.
+    command:
+      - "gotenberg"
+      - "--chromium-disable-javascript=true"
+      - "--chromium-allow-list=^file:///tmp/.*"
+    healthcheck:
+      # Gotenberg's documented health endpoint; the image ships curl but no HEALTHCHECK.
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "http://localhost:3000/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - paperless-processing
+
+  paperless-tika:
+    image: apache/tika:3.4.0.0
+    container_name: paperless-tika
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    restart: unless-stopped
+    healthcheck:
+      # Local choice: the image has no HEALTHCHECK and no curl/wget, only bash.
+      # GET /tika answers "This is Tika Server..." once the server is up.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9998 && printf 'GET /tika HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q 'Tika Server' <&3"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - paperless-processing
+
   paperless:
     image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
     container_name: paperless
@@ -46,6 +95,9 @@ services:
       PAPERLESS_MEDIA_ROOT: /paperless/media
       PAPERLESS_CONSUMPTION_DIR: /paperless/consume
       PAPERLESS_EXPORT_DIR: /paperless/export
+      PAPERLESS_TIKA_ENABLED: 1
+      PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://paperless-gotenberg:3000
+      PAPERLESS_TIKA_ENDPOINT: http://paperless-tika:9998
     volumes:
       - ${DATA_ROOT}/app:/paperless
       # PAPERLESS_DATA_DIR/MEDIA_ROOT/CONSUMPTION_DIR/EXPORT_DIR above redirect
@@ -60,8 +112,13 @@ services:
     depends_on:
       paperless-redis:
         condition: service_healthy
+      paperless-gotenberg:
+        condition: service_healthy
+      paperless-tika:
+        condition: service_healthy
     networks:
       - homeserver
+      - paperless-processing
 
 volumes:
   paperless-consume-unused:
@@ -72,3 +129,7 @@ volumes:
 networks:
   homeserver:
     external: true
+  # Upstream's "document-processing" network: Tika and Gotenberg reach only
+  # Paperless, and nothing reaches the internet from them.
+  paperless-processing:
+    internal: true
