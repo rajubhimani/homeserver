@@ -179,7 +179,10 @@ data:
           "uses": [
             "mailpit"
           ],
-          "idle_mb": 141
+          "idle_mb": 141,
+          "pairs_with": {
+            "ghostfolio": "investment tracking that feeds Firefly III's net worth (docs/services/ghostfolio.md)"
+          }
         },
         {
           "slug": "firefly-importer",
@@ -616,7 +619,11 @@ data:
           "uses": [
             "mailpit"
           ],
-          "idle_mb": 263
+          "idle_mb": 263,
+          "pairs_with": {
+            "ollama": "AI tags for saved pages, without paying for OpenAI (services/karakeep/.env: OPENAI_BASE_URL=http://ollama:11434/v1)",
+            "miniflux": "news feeds that send articles here with one key (Miniflux: Settings > Integrations)"
+          }
         },
         {
           "slug": "homebox",
@@ -710,7 +717,10 @@ data:
           "uses": [
             "mailpit"
           ],
-          "idle_mb": 50
+          "idle_mb": 50,
+          "pairs_with": {
+            "miniflux": "news feeds that send articles here with one key (Miniflux: Settings > Integrations)"
+          }
         },
         {
           "slug": "stirling-pdf-lite",
@@ -861,7 +871,11 @@ data:
           "per_user_memory": {
             "miniflux": "4M"
           },
-          "idle_mb": 13
+          "idle_mb": 13,
+          "pairs_with": {
+            "wallabag": "save an article from your feeds with one key (Miniflux: Settings > Integrations; set INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 in services/miniflux/.env)",
+            "karakeep": "save an article from your feeds with one key (Miniflux: Settings > Integrations; set INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 in services/miniflux/.env)"
+          }
         },
         {
           "slug": "airflow",
@@ -934,7 +948,11 @@ data:
           "desc": "Runs large language models locally and serves them to Open WebUI over the internal network — the actual AI engine behind the chat interface. Also reachable directly (behind login) for other tools that speak the Ollama API.",
           "needs": [
             "authentik"
-          ]
+          ],
+          "pairs_with": {
+            "karakeep": "AI tags for saved pages (services/karakeep/.env: OPENAI_BASE_URL=http://ollama:11434/v1)",
+            "n8n": "an AI step inside workflows"
+          }
         },
         {
           "slug": "open-webui",
@@ -972,7 +990,10 @@ data:
           "uses": [
             "mailpit"
           ],
-          "idle_mb": 321
+          "idle_mb": 321,
+          "pairs_with": {
+            "ollama": "an AI step inside workflows, on this server"
+          }
         },
         {
           "slug": "plausible",
@@ -1282,6 +1303,9 @@ data:
             "db": "POSTGRES_DB",
             "user": "POSTGRES_USER",
             "password": "POSTGRES_PASSWORD"
+          },
+          "pairs_with": {
+            "firefly": "your investments count in Firefly III's net worth (docs/services/ghostfolio.md, Connecting to Firefly III)"
           }
         },
         {

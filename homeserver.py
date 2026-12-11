@@ -4804,6 +4804,9 @@ def show_plan(apps: list[str], stk: stacklib.Stack | None, env: str, title: str,
     for app, miss in plan.missing_uses.items():
         what = "email goes nowhere" if miss == ("mailpit",) else "alerts go nowhere" if miss == ("ntfy",) else "parts won't work"
         warn(f"  {app} uses {', '.join(miss)}, which is not in the plan: its {what} (add it, or set your own)")
+    for app, pairs in plan.suggestions.items():
+        for other, together in pairs:
+            print(f"  {'goes well':<11}{app} + {other}: {together}")
     # Settings: files to write and values only the user can give.
     to_write, to_give, later = [], [], []
     for svc in [*base, *plan.order, *shared]:
@@ -5072,6 +5075,8 @@ def do_why(argv: list[str]) -> int:
     for label, items in (("needs", f.needs), ("comes with", f.comes_with), ("uses", f.uses)):
         if items:
             print(f"  {label}: {', '.join(items)}")
+    for other, together in f.pairs_with:
+        print(f"  goes well with {other}: {together}")
     deps = shared_dependencies(app)[0]
     if deps:
         print(f"  shared server(s), started with it: {', '.join(deps)}")
@@ -5295,6 +5300,7 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     # 4. Goals
     print(f"\n{BOLD}4 of 5  What do you want it to do?{RESET} Type numbers to tick or untick, Enter when done.")
     ticked = list(new.goals)
+    goal_of = {a: i for i, g in enumerate(catalog.goals, 1) for c in g.choices for a in c.apps}  # app -> its goal's number
     while True:
         for i, g in enumerate(catalog.goals, 1):
             mark = "x" if g.id in ticked else " "
@@ -5303,6 +5309,11 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
                 apps = g.choice(new.choices.get(g.id) if new.choices.get(g.id) in {c.id for c in g.choices} else None).apps
                 support = [c for a in apps for c in APP_FACTS[a].comes_with]
                 extra = f"  (comes with {', '.join(support)})" if support else ""
+                chosen = {a for gid in ticked for a in catalog.goal(gid).choice(
+                    new.choices.get(gid) if new.choices.get(gid) in {c.id for c in catalog.goal(gid).choices} else None).apps}
+                pairs = [f"{other} (tick {goal_of[other]})" if other in goal_of else other
+                         for a in apps for other, _ in APP_FACTS[a].pairs_with if other not in chosen]
+                extra += f"  (goes well with {', '.join(dict.fromkeys(pairs))})" if pairs else ""
             print(f"  {i:>2} [{mark}] {g.label}{extra}")
         reply = _ask("Toggle (e.g. 3 7), or Enter")
         if not reply:

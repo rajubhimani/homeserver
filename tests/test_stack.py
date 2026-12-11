@@ -128,7 +128,7 @@ def test_stack_apps_from_answers():
 def test_relations_name_real_services():
     slugs = set(FACTS)
     for slug, f in FACTS.items():
-        for rel in (*f.needs, *f.comes_with, *f.uses):
+        for rel in (*f.needs, *f.comes_with, *f.uses, *(other for other, _ in f.pairs_with)):
             assert rel in slugs and (ROOT / "services" / rel).is_dir(), f"{slug} names {rel}, which is not a service"
 
 
@@ -177,3 +177,17 @@ def test_setup_json_is_not_git_ignored():
     for name in ("setup.json", "services.json"):
         proc = subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT)
         assert proc.returncode == 1, f"{name} is git-ignored: add a !{name} line to .gitignore"
+
+
+def test_pairs_are_suggested_not_started():
+    plan = st.resolve(["miniflux"], FACTS, base=BASE)
+    assert "wallabag" not in plan.order and "karakeep" not in plan.order
+    assert {other for other, _ in plan.suggestions["miniflux"]} == {"wallabag", "karakeep"}
+    both = st.resolve(["miniflux", "wallabag"], FACTS, base=BASE)
+    assert "wallabag" not in {other for other, _ in both.suggestions.get("miniflux", ())}
+
+
+def test_pairs_go_both_ways():
+    for slug, f in FACTS.items():
+        for other, _ in f.pairs_with:
+            assert slug in {o for o, _ in FACTS[other].pairs_with}, f"{slug} pairs with {other}, but not the other way"

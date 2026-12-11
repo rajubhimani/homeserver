@@ -8,6 +8,7 @@ Three relations between apps, each optional in services.json:
   comes_with  support that belongs to the app (Nextcloud's virus scan, office editing, whiteboards): started right
               after it, stopped with it, in every profile.
   uses        not forced: the plan says what won't work without it (email that goes nowhere).
+  pairs_with  apps that do more together (feeds that save to a read-later app): suggested, never started.
 The base (the min tier) is under everything and never resolved or stopped here.
 """
 
@@ -49,6 +50,7 @@ class AppFacts:
     needs: tuple[str, ...] = ()
     comes_with: tuple[str, ...] = ()
     uses: tuple[str, ...] = ()
+    pairs_with: tuple[tuple[str, str], ...] = ()  # (app, what the two do together): suggested, never started
 
 
 def facts_from_services(entries: Iterable[Mapping[str, Any]]) -> dict[str, AppFacts]:
@@ -58,6 +60,7 @@ def facts_from_services(entries: Iterable[Mapping[str, Any]]) -> dict[str, AppFa
             needs=tuple(e.get("needs", ())),
             comes_with=tuple(e.get("comes_with", ())),
             uses=tuple(e.get("uses", ())),
+            pairs_with=tuple((e.get("pairs_with") or {}).items()),
         )
         for e in entries
     }
@@ -68,6 +71,8 @@ class Plan:
     order: tuple[str, ...]  # start order; the base is left out
     reason: dict[str, str]  # app -> "chosen", "needed by X" or "comes with X"
     missing_uses: dict[str, tuple[str, ...]]  # app -> what it uses that the plan doesn't start (nor the base)
+    suggestions: dict[str, tuple[tuple[str, str], ...]] = field(default_factory=dict[str, tuple[tuple[str, str], ...]])
+    # app -> (another app, what they do together), for pairs the plan doesn't already hold
 
     def added(self) -> list[str]:
         return [a for a in self.order if self.reason[a] != "chosen"]
@@ -104,7 +109,8 @@ def resolve(targets: Sequence[str], facts: Mapping[str, AppFacts], base: Iterabl
         visit(t, "chosen", ())
     placed = set(order) | base_set
     missing = {a: miss for a in order if (miss := tuple(u for u in facts[a].uses if u not in placed))}
-    return Plan(order=tuple(order), reason=reason, missing_uses=missing)
+    suggest = {a: pairs for a in order if (pairs := tuple(p for p in facts[a].pairs_with if p[0] not in placed))}
+    return Plan(order=tuple(order), reason=reason, missing_uses=missing, suggestions=suggest)
 
 
 @dataclass(frozen=True, slots=True)

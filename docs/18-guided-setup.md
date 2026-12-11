@@ -54,13 +54,14 @@ Nextcloud's side of the wiring (its antivirus, ONLYOFFICE and Whiteboard apps) i
 
 ## How apps relate
 
-Each app can list three relations in `services.json`:
+Each app can list four relations in `services.json`:
 
 | Relation | What happens | Examples |
 |---|---|---|
 | `needs` | Started first, every time. Stopped only when nothing left running needs it. | Code-server, Dozzle, Excalidraw, Coolify, Dagster, Temporal, Ollama and the browsers need Authentik (their hostnames sit behind its login). Whiteboard needs Nextcloud. |
 | `comes_with` | Started right after the app, stopped with it. | Nextcloud: ClamAV, OnlyOffice, Whiteboard |
 | `uses` | Not forced. The plan says what won't work without it. | 28 apps send email through Mailpit; AdGuard Home and Uptime Kuma send alerts through ntfy. |
+| `pairs_with` | Suggested, never started. Setup's checklist shows "goes well with" next to a ticked goal, with the number to tick; `plan` and `why` say what the two do together and how to connect them. | Miniflux + Wallabag or Karakeep (save an article from your feeds, [Miniflux integrations](https://miniflux.app/docs/integrations.html)). Karakeep + Ollama (AI tags). n8n + Ollama (an AI step). Firefly III + Ghostfolio (investments in your net worth). |
 
 Shared databases (`shared_db`, `shared_cache`) work as before: started with the first app that uses them, and stopped when the last one stops.
 

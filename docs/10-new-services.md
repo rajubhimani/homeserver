@@ -169,6 +169,7 @@ So `setup`, `start` and `plan` ([18 — Guided setup](18-guided-setup.md)) handl
 - `needs`: apps that must run first (its hostname sits behind Authentik: `["authentik"]`). Shared databases stay in `shared_db`.
 - `comes_with`: support that belongs to it and starts with it in every profile (Nextcloud: ClamAV, OnlyOffice, Whiteboard). With `unhook`: the command that switches off the app's side when that support is taken out.
 - `uses`: apps it talks to but can run without (`["mailpit"]` for email, `["ntfy"]` for alerts). The plan warns when they're missing.
+- `pairs_with`: apps it does more with, each with what the two do together and how to connect them: `{"ollama": "AI tags for saved pages (...)"}`. Only pairs the app's docs or upstream confirm; list the pair on both apps (`tests/test_stack.py` checks).
 - `first_run`: when the first visitor becomes admin, the app's own local check: `{"port": 9000, "path": "/api/users/admin/check", "done_status": 204}`, or `"done_false": "<json key>"`. Only add it once the check is confirmed live.
 - `idle_mb`: measured idle memory (the same number as in its doc).
 
