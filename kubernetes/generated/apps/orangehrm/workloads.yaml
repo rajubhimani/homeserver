@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: orangehrm
-        image: orangehrm/orangehrm:5.9
+        image: orangehrm/orangehrm:5.9.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -63,5 +63,19 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
+        volumeMounts:
+        - name: v-orangehrm-orangehrm-webroot
+          mountPath: /var/www/html
         securityContext:
           allowPrivilegeEscalation: false
+      volumes:
+      - name: v-orangehrm-orangehrm-webroot
+        persistentVolumeClaim:
+          claimName: orangehrm-orangehrm-webroot
+  strategy:
+    type: Recreate

@@ -2,12 +2,29 @@
 # One-time host setup (needs root) that makes a reboot safe for this stack.
 # Idempotent — safe to re-run. See docs/08-maintenance.md "Boot safety".
 #
-#   sudo docker/host-boot-safety.sh            # install
-#   sudo docker/host-boot-safety.sh --remove   # undo everything below
+#   sudo bash docker/host-boot-safety.sh                       # install every item below
+#   sudo bash docker/host-boot-safety.sh --only firewall,dns   # just these items (names: --list)
+#   bash docker/host-boot-safety.sh --list                     # item names, no root needed
+#   bash docker/host-boot-safety.sh --check                    # which items are applied, no root needed
+#   sudo bash docker/host-boot-safety.sh --revert firewall     # put an item back exactly as it was
+#   sudo bash docker/host-boot-safety.sh --revert all          # every item (--remove is the same)
+#   bash docker/host-boot-safety.sh --saved                    # which items have their original state saved
+#
+# All items (no --only, or --revert all): asks yes/no per item on a terminal, showing its current state.
+# --yes skips the questions and takes every item; without a terminal and without --yes it refuses.
+#
+# Revert: the first time an item changes anything, the files it writes, the firewalld zone files it edits
+# and the values it changes (sysctl, SELinux boolean, masked units, tuned profile, ...) are saved under
+# $STATE_DIR (/var/lib/homeserver-host/original/<item>/). Later runs never overwrite that copy, so --revert
+# always returns to the state from before homeserver first touched the item. An item applied before this
+# existed (no saved copy) is reverted by removing what the script installed.
+#
+# `make host-setup` runs it with the drives DATA_DIR/MEDIA_DIR (root .env) live on, from `homeserver.py paths`;
+# `make host-<item>` runs one item. Overrides come in as environment variables, see "Settings" below.
 #
 # 1. docker.service waits for the data drives. Both are 'nofail' in fstab, so
 #    the host boots without them, and Docker used to start ~9s before
-#    /mnt/mydata finished mounting -- containers then bind-mounted the empty
+#    the data drive finished mounting -- containers then bind-mounted the empty
 #    directory *under* the mountpoint on the root disk.
 #    - REQUIRED_MOUNTS (repo + service_data): hard requirement -- Docker does
 #      not start at all if it's missing. Better than writing to the wrong disk.
@@ -22,7 +39,7 @@
 # 3. homeserver-mount-watch.timer -- every 5 min, alerts via ntfy if a data
 #    drive is unmounted or read-only (NTFS falls back to read-only after a
 #    Windows Fast Startup/hibernate; Immich then fails every upload silently).
-#    Installed outside the repo so it still runs if /mnt/mydata is missing.
+#    Installed outside the repo so it still runs if the data drive is missing.
 # 4. homeserver-docker-forward.service -- Docker sets the host's iptables
 #    FORWARD policy to DROP and only whitelists its own bridges, which
 #    silently kills forwarding for everything else on the host: libvirt VMs
@@ -52,18 +69,19 @@
 #    again, so after an SSD wipe or a bad day at most yesterday's data is lost (after the 2026-10-05
 #    reinstall Docker's volumes were gone and only the three-day-old snapshots remained). Persistent: a
 #    night the machine was off runs at the next boot. A failure alerts through the same ntfy path as item 3.
-# 8. SELinux boolean virt_use_fusefs=on. /mnt/media is NTFS via ntfs-3g (fuseblk), which SELinux labels
+# 8. SELinux boolean virt_use_fusefs=on. A media drive on NTFS via ntfs-3g (fuseblk), which SELinux labels
 #    fusefs_t; without the boolean QEMU/libvirt VMs get "Permission denied" opening an ISO there even though
 #    the file is rwxrwxrwx (hit 2026-10-06, virt-manager Win11 install). FUSE can't be relabelled, so the
 #    boolean is the fix. No-op on hosts without SELinux.
-# 9. Host firewall default-deny inbound (firewalld). The zone on the default-route interface must not
+# 9. Host firewall default-deny inbound (firewalld, ufw or nftables: docker/firewall.sh). The zone on the default-route interface must not
 #    allow a broad port range: with a real public IPv6 address (this host has one) every allowed port is
 #    internet-reachable, and GNOME Remote Desktop's RDP (3389) + dev-mode Docker ports were exposed that way
 #    (2026-09-04, docs/09-firewall.md). The fix was done by hand and lost in the 2026-10-04 reinstall, so it
 #    lives here now: remove the 1025-65535 tcp/udp allows, keep only WireGuard's port, and enable
 #    masquerade (wg-easy full-tunnel clients need it). Guacamole is unaffected: guacd reaches the host over
 #    the Docker bridges, which are in firewalld's 'docker' zone (target ACCEPT). --remove deliberately does
-#    NOT reopen the range. No-op on hosts without firewalld.
+#    NOT reopen the range. ufw: default deny incoming, SSH (HOST_FIREWALL_ALLOW) + WireGuard + Docker's pool
+#    allowed. nftables: own table inet homeserver_fw, loaded at boot by homeserver-firewall.service.
 # 10. wg-easy host prerequisites (docs/services/wg-easy.md, "Prerequisites" 2-3): the iptable_nat/ip6table_nat
 #    modules (without them wg-quick fails: "can't initialize iptables table 'nat'") and IPv6 forwarding. wg-easy
 #    runs network_mode: host, so none of this can be set from the container. Both persist across reboots.
@@ -75,13 +93,68 @@
 #    server is known, so it never helps against a flaky one. Docker containers inherit it through
 #    /run/systemd/resolve/resolv.conf when they are (re)created. Trade-off: some lookups leave via
 #    Cloudflare/Quad9 instead of the ISP resolver.
+# 12. inotify limits. Every container's containerd-shim holds inotify instances; Linux's default of 128
+#    per user ran out with the whole stack up ("failed to create inotify fd: too many open files",
+#    containers crash-looping, systemd itself "Too many open files"). Raised to 1024 instances / 524288
+#    watches. Not undone by --remove: lowering it again only brings the failure back.
+#    See docs/08-maintenance.md "Host inotify limits".
+# 13. wg0 let in (firewalld 'trusted' zone / ufw allow in on wg0 / nftables accept). firewalld doesn't zone wg0 by itself, so tunnel traffic to
+#    10.8.0.1:<port> fell through to the locked-down default zone (item 9) and was dropped silently:
+#    services tested fine from the host while a connected VPN client got nothing. docs/09-firewall.md
+#    "Restoring fast direct access, safely".
+# 14. browser-lan-block.service: the remote-browser containers (Browser Hub) can reach the internet but
+#    not the LAN or this host's LAN IP. It doesn't travel with a clone or a reinstall: on 2026-09-26 the
+#    host had been running without it. Needs the 'homeserver' Docker network to exist (start the stack
+#    once first). docs/services/browser-hub.md.
 set -euo pipefail
 
-REQUIRED_MOUNTS="/mnt/mydata"
-MEDIA_MOUNTS="/mnt/media"
-WATCH_MOUNTS="$REQUIRED_MOUNTS $MEDIA_MOUNTS"
+# ── Settings (environment overrides; `make` passes them from the root .env) ──
+# Data drives Docker must wait for: `make` passes the fstab mount points DATA_DIR/MEDIA_DIR are on
+# (`homeserver.py paths --mounts data|media`); unset = none. Paths that aren't an /etc/fstab mount point
+# are dropped (a fresh machine without them would otherwise get a Docker that refuses to start).
+REQUIRED_MOUNTS="${HOST_DATA_MOUNTS-}"
+MEDIA_MOUNTS="${HOST_MEDIA_MOUNTS-}"
+INOTIFY_INSTANCES="${INOTIFY_INSTANCES:-1024}"
+INOTIFY_WATCHES="${INOTIFY_WATCHES:-524288}"
+
+ITEMS="mounts nonlocal-bind mount-watch docker-forward sata-power no-sleep nightly-backup selinux firewall wireguard dns inotify wg0-zone browser-lan-block"
+MODE=apply ONLY="" ASSUME_YES=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --remove) MODE=revert ;;                # = --revert with every item
+    --revert) MODE=revert; ONLY="${2:-}"; [ "$ONLY" = all ] && ONLY=""; shift ;;
+    --revert=*) MODE=revert; ONLY="${1#--revert=}"; [ "$ONLY" = all ] && ONLY="" ;;
+    --saved) MODE=saved ;;
+    --only) ONLY="${2:-}"; shift ;;
+    --only=*) ONLY="${1#--only=}" ;;
+    --list) echo "$ITEMS" | tr ' ' '\n'; exit 0 ;;
+    --check) MODE=check ;;
+    --yes|-y) ASSUME_YES=1 ;;
+    *) echo "Unknown argument: $1 (use --only <item,...>, --revert <item,...|all>, --saved, --check, --list)" >&2; exit 1 ;;
+  esac
+  shift
+done
+for i in ${ONLY//,/ }; do
+  case " $ITEMS " in *" $i "*) ;; *) echo "Unknown item '$i'. Items: $ITEMS" >&2; exit 1 ;; esac
+done
+want() { [ -z "$ONLY" ] || case ",$ONLY," in *",$1,"*) true ;; *) false ;; esac; }
+
+fstab_mounts() {  # keep only the paths that are mount points in /etc/fstab
+  local keep="" m
+  for m in $1; do
+    if findmnt --fstab -n "$m" >/dev/null 2>&1; then keep="$keep $m"
+    else echo "- $m is not an /etc/fstab mount point here: left out" >&2; fi
+  done
+  echo "${keep# }"
+}
+REQUIRED_MOUNTS=$(fstab_mounts "$REQUIRED_MOUNTS")
+MEDIA_MOUNTS=$(fstab_mounts "$MEDIA_MOUNTS")
+WATCH_MOUNTS="$REQUIRED_MOUNTS${MEDIA_MOUNTS:+ $MEDIA_MOUNTS}"
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=docker/firewall.sh
+. "$REPO_ROOT/docker/firewall.sh"   # fw_*: firewalld, ufw or nftables, whichever this host runs (HOST_FIREWALL)
+FW_LIB=/usr/local/lib/homeserver/firewall.sh   # installed copy for boot-time units (browser-lan-block)
 DROPIN=/etc/systemd/system/docker.service.d/wait-for-data-mounts.conf
 SYSCTL=/etc/sysctl.d/90-homeserver-nonlocal-bind.conf
 DNS_DROPIN=/etc/systemd/resolved.conf.d/90-homeserver-dns.conf
@@ -97,57 +170,265 @@ FWD_BIN=/usr/local/bin/homeserver-docker-forward
 FWD_UNIT=/etc/systemd/system/homeserver-docker-forward.service
 # Non-Docker interfaces that must keep forwarding through Docker's DROP policy.
 # Missing interfaces are fine (rules match by name, no error) -- e.g. no VMs yet.
-FORWARD_ALLOW_IFACES="virbr0 wg0"
-WG_PORT=51820   # wg-easy's WireGuard UDP port (set in wg-easy's admin UI, default 51820)
+# '+' is iptables' interface wildcard: virbr+ = every libvirt network (virt-manager, GNOME Boxes system
+# session), vboxnet+ = VirtualBox host-only, vmnet+ = VMware, lxdbr+/incusbr+ = LXD/Incus, wg0 = wg-easy.
+# Override with HOST_FORWARD_IFACES in the root .env. (VirtualBox/QEMU user-mode NAT needs nothing: it
+# uses ordinary host sockets, not forwarding.)
+FORWARD_ALLOW_IFACES="${HOST_FORWARD_IFACES:-virbr+ vboxnet+ vmnet+ lxdbr+ incusbr+ wg0}"
+WG_PORT=$FW_WG_PORT   # wg-easy's WireGuard UDP port (set in wg-easy's admin UI, default 51820; FW_WG_PORT)
 ALPM_RULE=/etc/udev/rules.d/90-homeserver-sata-alpm.rules
 TUNED_PROFILE=balanced-nolpm
 PPD_CONF=/etc/tuned/ppd.conf
 # Newer tuned (2.23+) reads custom profiles from /etc/tuned/profiles/, older from /etc/tuned/.
 if [ -d /etc/tuned/profiles ]; then TUNED_DIR=/etc/tuned/profiles/$TUNED_PROFILE; else TUNED_DIR=/etc/tuned/$TUNED_PROFILE; fi
+INOTIFY_SYSCTL=/etc/sysctl.d/90-homeserver-inotify.conf
+LANBLOCK_BIN=/usr/local/bin/browser-lan-block.sh
+LANBLOCK_UNIT=/etc/systemd/system/browser-lan-block.service
 
-[ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo $0 $*" >&2; exit 1; }
+# ── --check: report each item's state, read-only, no root needed ──
+# ── Item status: calls ok/bad/na <item> <message>; the caller decides what they do ──
+check_item() {
+  local item=$1
+  case $item in
+    mounts)
+      if [ -z "$WATCH_MOUNTS" ]; then na mounts "no data-drive mount points configured"
+      elif [ -f "$DROPIN" ] && grep -q "RequiresMountsFor=$WATCH_MOUNTS\$" "$DROPIN"; then ok mounts "Docker waits for $WATCH_MOUNTS"
+      else bad mounts "Docker doesn't wait for $WATCH_MOUNTS at boot"; fi ;;
+    nonlocal-bind)
+      [ "$(sysctl -n net.ipv4.ip_nonlocal_bind)" = 1 ] && ok nonlocal-bind "net.ipv4.ip_nonlocal_bind=1" || bad nonlocal-bind "10.8.0.1 binds fail until wg-easy is up" ;;
+    mount-watch)
+      systemctl is-enabled --quiet homeserver-mount-watch.timer 2>/dev/null && ok mount-watch "timer enabled" || bad mount-watch "no alert when a data drive drops" ;;
+    docker-forward)
+      systemctl is-enabled --quiet homeserver-docker-forward.service 2>/dev/null && ok docker-forward "VMs/VPN clients forward past Docker" || bad docker-forward "VMs and full-tunnel VPN clients get no internet" ;;
+    sata-power)
+      pol=$(cat /sys/class/scsi_host/host*/link_power_management_policy 2>/dev/null | sort -u | tr '\n' ' ')
+      if [ -z "$pol" ]; then na sata-power "no SATA hosts"
+      elif [ "$pol" = "max_performance " ]; then ok sata-power "max_performance"
+      else bad sata-power "link power saving on ($pol)"; fi ;;
+    no-sleep)
+      [ "$(systemctl is-enabled suspend.target 2>/dev/null)" = masked ] && ok no-sleep "suspend masked" || bad no-sleep "the host can suspend" ;;
+    nightly-backup)
+      systemctl is-enabled --quiet homeserver-nightly-backup.timer 2>/dev/null && ok nightly-backup "03:00 timer enabled" || bad nightly-backup "no nightly snapshots" ;;
+    selinux)
+      if command -v getsebool >/dev/null && getsebool virt_use_fusefs >/dev/null 2>&1; then
+        getsebool virt_use_fusefs | grep -q 'on$' && ok selinux "virt_use_fusefs on" || bad selinux "VMs can't open ISOs on FUSE/NTFS"
+      else na selinux "no SELinux"; fi ;;
+    firewall)
+      r=$(fw_lockdown_check); "${r%% *}" firewall "${r#* }" ;;
+    wireguard)
+      lsmod | grep -q '^ip6table_nat' && [ "$(sysctl -n net.ipv6.conf.all.forwarding)" = 1 ] && ok wireguard "NAT modules + IPv6 forwarding" || bad wireguard "wg-easy can't NAT/forward" ;;
+    dns)
+      [ -f "$DNS_DROPIN" ] && ok dns "public DNS next to the router's" || bad dns "only the router/ISP resolvers" ;;
+    inotify)
+      i=$(sysctl -n fs.inotify.max_user_instances); w=$(sysctl -n fs.inotify.max_user_watches)
+      [ "$i" -ge "$INOTIFY_INSTANCES" ] && [ "$w" -ge "$INOTIFY_WATCHES" ] && ok inotify "instances=$i watches=$w" || bad inotify "instances=$i watches=$w (need $INOTIFY_INSTANCES/$INOTIFY_WATCHES)" ;;
+    wg0-zone)
+      r=$(fw_wg0_check); "${r%% *}" wg0-zone "${r#* }" ;;
+    browser-lan-block)
+      systemctl is-enabled --quiet browser-lan-block.service 2>/dev/null && ok browser-lan-block "enabled" || bad browser-lan-block "remote browsers can reach the LAN" ;;
+  esac
+}
+describe() {  # one line: what the item does
+  case $1 in
+    mounts) echo "Docker waits for the data drives at boot ($WATCH_MOUNTS)" ;;
+    nonlocal-bind) echo 'allow binding 10.8.0.1 before wg-easy is up' ;;
+    mount-watch) echo 'ntfy alert every 5 min while a data drive is unmounted/read-only' ;;
+    docker-forward) echo 'VMs (libvirt, VirtualBox, VMware, LXD, Incus) and VPN clients keep internet next to Docker' ;;
+    sata-power) echo 'keep SATA links at max_performance (SSD dropping off the bus froze the host)' ;;
+    no-sleep) echo 'never suspend/hibernate (masks the sleep targets)' ;;
+    nightly-backup) echo 'snapshot every running service at 03:00' ;;
+    selinux) echo 'SELinux virt_use_fusefs=on (VMs can open ISOs on NTFS/FUSE drives)' ;;
+    firewall) echo "$(fw_backend) default-deny inbound: only ${FW_ALLOW} + WireGuard ($WG_PORT/udp) open" ;;
+    wireguard) echo 'wg-easy prerequisites: NAT kernel modules + IPv6 forwarding' ;;
+    dns) echo "public DNS ($PUBLIC_DNS) next to the router's resolvers" ;;
+    inotify) echo "inotify limits $INOTIFY_INSTANCES instances / $INOTIFY_WATCHES watches ('too many open files')" ;;
+    wg0-zone) echo "WireGuard's wg0 let through the $(fw_backend) firewall (VPN clients reach 10.8.0.1)" ;;
+    browser-lan-block) echo 'remote-browser containers cannot reach the LAN' ;;
+  esac
+}
 
-if [ "${1:-}" = "--remove" ]; then
-  systemctl disable --now homeserver-mount-watch.timer 2>/dev/null || true
-  systemctl disable --now homeserver-nightly-backup.timer 2>/dev/null || true
-  rm -f "$BACKUP_BIN" "$BACKUP_UNIT.service" "$BACKUP_UNIT.timer"
-  if [ -x "$FWD_BIN" ]; then "$FWD_BIN" undo || true; fi
-  systemctl disable homeserver-docker-forward.service 2>/dev/null || true
-  systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target 2>/dev/null || true
-  rm -f "$DROPIN" "$SYSCTL" "$WG_MODULES" "$WG_SYSCTL" "$DNS_DROPIN" "$WATCH_BIN" "$WATCH_ENV" "$WATCH_UNIT.service" "$WATCH_UNIT.timer" "$FWD_BIN" "$FWD_UNIT" "$ALPM_RULE"
-  sysctl -w net.ipv4.ip_nonlocal_bind=0 >/dev/null
-  # (item 9, the firewall lockdown, is intentionally left in place: undoing it would reopen 1025-65535 to the internet.)
-  if command -v setsebool >/dev/null && getsebool virt_use_fusefs >/dev/null 2>&1; then setsebool -P virt_use_fusefs off; fi
-  if command -v tuned-adm >/dev/null; then
-    if [ -f "$PPD_CONF" ] && grep -q "^balanced=$TUNED_PROFILE$" "$PPD_CONF"; then
-      sed -i "s/^balanced=$TUNED_PROFILE$/balanced=balanced/" "$PPD_CONF"
-    elif tuned-adm active 2>/dev/null | grep -q ": $TUNED_PROFILE$"; then
-      tuned-adm profile balanced
-    fi
-    rm -rf "$TUNED_DIR"
-    systemctl try-restart tuned-ppd tuned 2>/dev/null || true
-  fi
-  systemctl daemon-reload
-  systemctl try-restart systemd-resolved 2>/dev/null || true
-  echo "Removed. (docker.service ordering takes effect on next boot; SATA link power is back to the tuned/kernel default.)"
+if [ "$MODE" = check ]; then
+  fails=0
+  ok()   { printf '  \033[32m✔\033[0m %-18s %s\n' "$1" "$2"; }
+  bad()  { printf '  \033[31m✖\033[0m %-18s %s  ->  make host-%s\n' "$1" "$2" "$1"; fails=$((fails + 1)); }
+  na()   { printf '  - %-18s %s\n' "$1" "$2"; }
+  for item in $ITEMS; do
+    want "$item" && check_item "$item"
+  done
+  [ "$fails" = 0 ] && echo "All checked items are applied." || echo "$fails item(s) not applied. Fix one with the make target shown, or all with: make host-setup"
+  exit $((fails > 0))
+fi
+
+if [ "$MODE" = saved ]; then
+  for it in $ITEMS; do
+    if [ -e "/var/lib/homeserver-host/original/$it/.saved" ]; then echo "  $it: original saved $(cat "/var/lib/homeserver-host/original/$it/.saved")"
+    else echo "  $it: -"; fi
+  done
   exit 0
 fi
 
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo $0 $*" >&2; exit 1; }
+
+# ── Original-state capture (first apply of each item only) and revert ──
+STATE_DIR=/var/lib/homeserver-host/original
+CAP=""
+capture()  { CAP="$STATE_DIR/$1"; if [ -e "$CAP/.saved" ]; then CAP=""; else rm -rf "$CAP"; mkdir -p "$CAP/files" "$CAP/vals"; fi; }
+cap_files() { [ -n "$CAP" ] || return 0; local f; for f in "$@"; do
+  if [ -e "$f" ]; then mkdir -p "$CAP/files$(dirname "$f")"; cp -a "$f" "$CAP/files$f"; else echo "$f" >>"$CAP/absent"; fi; done; }
+cap_val()  { [ -n "$CAP" ] || return 0; local k=$1; shift; "$@" >"$CAP/vals/$k" 2>/dev/null || true; }
+cap_done() { [ -n "$CAP" ] && { date -Is >"$CAP/.saved"; echo "  (original state saved: $CAP)"; }; CAP=""; }
+saved()    { [ -e "$STATE_DIR/$1/.saved" ]; }
+val()      { cat "$STATE_DIR/$1/vals/$2" 2>/dev/null; }
+restore_files() {  # put every captured file back, delete the ones that didn't exist before
+  local d="$STATE_DIR/$1" f
+  [ -d "$d/files" ] && (cd "$d/files" && find . -mindepth 1 -maxdepth 64 \( -type f -o -type l \) -print) | while read -r f; do
+    f=${f#.}; rm -rf "$f"; mkdir -p "$(dirname "$f")"; cp -a "$d/files$f" "$f"; done
+  [ -f "$d/absent" ] && while read -r f; do rm -rf "$f"; done <"$d/absent"
+  return 0
+}
+drop_watch_env() {  # shared by mount-watch and nightly-backup: remove only when neither timer is left
+  systemctl is-enabled --quiet homeserver-mount-watch.timer 2>/dev/null || systemctl is-enabled --quiet homeserver-nightly-backup.timer 2>/dev/null || rm -f "$WATCH_ENV"
+}
+
+revert_item() {
+  local it=$1 how="restored the saved original"
+  saved "$it" || how="no saved original (applied before revert existed): removed what this script installed"
+  case $it in
+    mounts) saved "$it" && restore_files "$it" || rm -f "$DROPIN"; systemctl daemon-reload ;;
+    nonlocal-bind)
+      saved "$it" && restore_files "$it" || rm -f "$SYSCTL"
+      sysctl -qw net.ipv4.ip_nonlocal_bind="$(val "$it" v || echo 0)" ;;
+    mount-watch)
+      systemctl disable --now homeserver-mount-watch.timer 2>/dev/null || true
+      saved "$it" && restore_files "$it" || rm -f "$WATCH_BIN" "$WATCH_UNIT.service" "$WATCH_UNIT.timer"
+      systemctl daemon-reload; drop_watch_env ;;
+    docker-forward)
+      [ -x "$FWD_BIN" ] && "$FWD_BIN" undo || true
+      systemctl disable homeserver-docker-forward.service 2>/dev/null || true
+      saved "$it" && restore_files "$it" || rm -f "$FWD_BIN" "$FWD_UNIT"
+      systemctl daemon-reload ;;
+    sata-power)
+      if saved "$it"; then
+        restore_files "$it"
+        [ -n "$(val "$it" tuned)" ] && command -v tuned-adm >/dev/null && tuned-adm profile "$(val "$it" tuned)" || true
+        val "$it" policies | while read -r f v; do [ -e "$f" ] && echo "$v" >"$f" 2>/dev/null || true; done
+      else
+        rm -f "$ALPM_RULE"
+        if command -v tuned-adm >/dev/null; then
+          if [ -f "$PPD_CONF" ] && grep -q "^balanced=$TUNED_PROFILE$" "$PPD_CONF"; then sed -i "s/^balanced=$TUNED_PROFILE$/balanced=balanced/" "$PPD_CONF"
+          elif tuned-adm active 2>/dev/null | grep -q ": $TUNED_PROFILE$"; then tuned-adm profile balanced; fi
+        fi
+      fi
+      rm -rf "$TUNED_DIR" 2>/dev/null; saved "$it" && restore_files "$it"
+      systemctl try-restart tuned-ppd tuned 2>/dev/null || true ;;
+    no-sleep)
+      if saved "$it"; then
+        val "$it" masked | while read -r t st; do [ "$st" = masked ] || systemctl unmask "$t" >/dev/null 2>&1 || true; done
+      else systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true; fi ;;
+    nightly-backup)
+      systemctl disable --now homeserver-nightly-backup.timer 2>/dev/null || true
+      saved "$it" && restore_files "$it" || rm -f "$BACKUP_BIN" "$BACKUP_UNIT.service" "$BACKUP_UNIT.timer"
+      systemctl daemon-reload; drop_watch_env ;;
+    selinux)
+      if command -v setsebool >/dev/null && getsebool virt_use_fusefs >/dev/null 2>&1; then
+        setsebool -P virt_use_fusefs "$(val "$it" sebool || echo off)"; fi ;;
+    firewall)
+      if ! saved "$it"; then echo "  ! firewall: no saved original. Re-open ports by hand if you really want to: make firewall-open PORT=<n>/<proto>"; return 0; fi
+      echo "  ! firewall: restoring the $(fw_backend) rules from before the lockdown. If they allowed 1025-65535, every dev port is public again on IPv6."
+      restore_files "$it"; fw_reload ;;
+    wireguard)
+      saved "$it" && restore_files "$it" || rm -f "$WG_MODULES" "$WG_SYSCTL"
+      read -r a d < <(val "$it" fwd | tr '\n' ' ') || true
+      sysctl -qw net.ipv6.conf.all.forwarding="${a:-0}" net.ipv6.conf.default.forwarding="${d:-0}"
+      echo "  (the NAT kernel modules stay loaded until the next reboot)" ;;
+    dns) saved "$it" && restore_files "$it" || rm -f "$DNS_DROPIN"; systemctl try-restart systemd-resolved 2>/dev/null || true ;;
+    inotify)
+      if saved "$it"; then restore_files "$it"; sysctl -qw fs.inotify.max_user_instances="$(val "$it" inst)" fs.inotify.max_user_watches="$(val "$it" watches)"
+      else rm -f "$INOTIFY_SYSCTL"; sysctl -q --system; fi ;;
+    wg0-zone)
+      if saved "$it"; then restore_files "$it"
+      else case $(fw_backend) in
+        firewalld) [ "$(firewall-cmd --permanent --get-zone-of-interface=wg0 2>/dev/null || true)" = trusted ] &&
+                   firewall-cmd --permanent --zone=trusted --remove-interface=wg0 >/dev/null ;;
+        ufw) ufw --force delete allow in on wg0 >/dev/null 2>&1 || true ;;
+        nftables) rm -f "$FW_NFT_PARTS/20-wg0.nft" ;;
+      esac; fi
+      fw_reload ;;
+    browser-lan-block)
+      [ -x "$LANBLOCK_BIN" ] && "$LANBLOCK_BIN" undo || true
+      systemctl disable browser-lan-block.service 2>/dev/null || true
+      saved "$it" && restore_files "$it" || rm -f "$LANBLOCK_BIN" "$LANBLOCK_UNIT" "$FW_LIB"
+      systemctl daemon-reload ;;
+  esac
+  rm -rf "${STATE_DIR:?}/$it"   # reverted: the next apply saves a fresh original
+  echo "✔ reverted $it ($how)"
+}
+
+# ── All items: ask per item (yes/no) unless --yes ──
+choose_items() {  # $1 = apply|revert. Leaves ONLY as the chosen items.
+  [ -z "$ONLY" ] || return 0              # items named explicitly: no questions
+  [ "$ASSUME_YES" = 1 ] && return 0
+  if [ ! -t 0 ]; then
+    echo "No terminal to ask on: pass --yes (make ... YES=1) to $1 every item, or name them (--only/--revert <item,...>)" >&2; exit 1
+  fi
+  local picked="" item def ans q
+  ok() { ST=ok; MSG=$2; }; bad() { ST=bad; MSG=$2; }; na() { ST=na; MSG=$2; }
+  echo "Answer y or n for each item (Enter = the capital letter):"
+  for item in $ITEMS; do
+    ST=""; MSG=""; check_item "$item"
+    if [ "$1" = apply ]; then
+      if [ "$ST" = na ]; then printf '  - %-18s not applicable here (%s)\n' "$item" "$MSG"; continue; fi
+      if [ "$ST" = ok ]; then def=n q="re-apply"; else def=y q="apply"; fi
+    else
+      if ! saved "$item" && [ "$ST" != ok ]; then continue; fi   # nothing of ours to revert
+      def=n q="revert"
+      saved "$item" && q="revert to the saved original" || q="revert (no saved original: remove what was installed)"
+    fi
+    printf '\n  %s: %s\n    now: %s %s\n    %s? [%s] ' "$item" "$(describe "$item")" "$(case $ST in ok) echo applied: ;; *) echo 'not applied:' ;; esac)" "$MSG" "$q" "$([ $def = y ] && echo Y/n || echo y/N)"
+    read -r ans </dev/tty || ans=""
+    case "${ans:-$def}" in y|Y|yes|YES) picked="$picked,$item" ;; esac
+  done
+  ONLY=${picked#,}
+  echo
+  [ -n "$ONLY" ] || { echo "Nothing selected, nothing changed."; exit 0; }
+  echo "Going to $1: $ONLY"
+}
+
+if [ "$MODE" = revert ]; then
+  choose_items revert
+  for it in $ITEMS; do want "$it" && revert_item "$it"; done
+  exit 0
+fi
+
+choose_items apply
+
 # ── 1. Docker waits for data mounts ──
+if want mounts; then
+capture mounts; cap_files "$DROPIN"; cap_done
+if [ -z "$REQUIRED_MOUNTS$MEDIA_MOUNTS" ]; then
+  rm -f "$DROPIN"
+  echo "- DATA_DIR/MEDIA_DIR are not on a separate /etc/fstab drive: Docker start ordering skipped"
+else
 mkdir -p "$(dirname "$DROPIN")"
 cat >"$DROPIN" <<EOF
 # Installed by homeserver docker/host-boot-safety.sh -- see that script.
 [Unit]
-RequiresMountsFor=$REQUIRED_MOUNTS $MEDIA_MOUNTS
+RequiresMountsFor=$WATCH_MOUNTS
 EOF
-echo "✔ $DROPIN"
+echo "✔ $DROPIN (RequiresMountsFor=$WATCH_MOUNTS)"
+fi
+fi
 
 # ── 2. Allow binding 10.8.0.1 before wg0 exists ──
+if want nonlocal-bind; then
+capture nonlocal-bind; cap_files "$SYSCTL"; cap_val v sysctl -n net.ipv4.ip_nonlocal_bind; cap_done
 echo "net.ipv4.ip_nonlocal_bind = 1" >"$SYSCTL"
 sysctl -q -p "$SYSCTL"
 echo "✔ $SYSCTL (net.ipv4.ip_nonlocal_bind=$(sysctl -n net.ipv4.ip_nonlocal_bind))"
+fi
 
-# ── 3. Mount watchdog → ntfy ──
+# ── Shared: ntfy settings used by items 3 and 7 ──
+if want mount-watch || want nightly-backup; then
 # Uses the stack's ntfy alert token/topic (services/ntfy/.env). Its URL points at the container name
 # (http://ntfy/...), which the host can't resolve -- use ntfy's published port.
 token=$(sed -n 's/^NTFY_ALERT_TOKEN=//p' "$REPO_ROOT/services/ntfy/.env" 2>/dev/null || true)
@@ -159,7 +440,11 @@ NTFY_TOKEN=$token
 EOF
 chmod 600 "$WATCH_ENV"
 [ -n "$token" ] || echo "⚠ No NTFY_ALERT_TOKEN in services/ntfy/.env -- edit $WATCH_ENV, alerts will only go to the journal"
+fi
 
+# ── 3. Mount watchdog → ntfy ──
+if want mount-watch; then
+capture mount-watch; cap_files "$WATCH_BIN" "$WATCH_UNIT.service" "$WATCH_UNIT.timer"; cap_done
 cat >"$WATCH_BIN" <<'EOF'
 #!/usr/bin/env bash
 # Alerts (ntfy + journal) if a homeserver data drive is unmounted or read-only.
@@ -204,8 +489,11 @@ systemctl enable --now homeserver-mount-watch.timer >/dev/null
 echo "✔ homeserver-mount-watch.timer enabled (watching: $WATCH_MOUNTS)"
 
 systemctl start homeserver-mount-watch.service
+fi
 
-# ── 4. Let VMs (virbr0) and VPN clients (wg0) forward despite Docker's DROP ──
+# ── 4. Let VMs (libvirt/VirtualBox/VMware/LXD/Incus bridges) and VPN clients (wg0) forward despite Docker's DROP ──
+if want docker-forward; then
+capture docker-forward; cap_files "$FWD_BIN" "$FWD_UNIT"; cap_done
 cat >"$FWD_BIN" <<EOF
 #!/usr/bin/env bash
 # Installed by homeserver docker/host-boot-safety.sh -- see that script, item 4.
@@ -258,8 +546,14 @@ systemctl daemon-reload
 systemctl enable homeserver-docker-forward.service >/dev/null
 systemctl restart homeserver-docker-forward.service
 echo "✔ homeserver-docker-forward.service enabled + applied ($FORWARD_ALLOW_IFACES)"
+fi
 
 # ── 5. SATA link power management: max_performance ──
+if want sata-power; then
+capture sata-power; cap_files "$ALPM_RULE" "$PPD_CONF" "$TUNED_DIR/tuned.conf"
+cap_val tuned sh -c "tuned-adm active 2>/dev/null | sed -n 's/^Current active profile: //p'"
+cap_val policies sh -c 'for f in /sys/class/scsi_host/host*/link_power_management_policy; do [ -e "$f" ] && echo "$f $(cat "$f")"; done'
+cap_done
 # udev: applies to every SATA host as it appears (all hosts, tuned or not).
 cat >"$ALPM_RULE" <<'EOF'
 # Installed by homeserver docker/host-boot-safety.sh -- see that script, item 5.
@@ -297,11 +591,20 @@ EOF
     echo "⚠ tuned's active profile is '$active', not $TUNED_PROFILE -- if it sets alpm= (balanced/powersave do), switch: tuned-adm profile $TUNED_PROFILE"
   fi
 fi
+fi
+
 # ── 6. Never suspend ──
+if want no-sleep; then
+capture no-sleep
+cap_val masked sh -c 'for t in sleep.target suspend.target hibernate.target hybrid-sleep.target; do echo "$t $(systemctl is-enabled $t 2>/dev/null)"; done'
+cap_done
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null
 echo "✔ sleep, suspend, hibernate and hybrid-sleep targets masked (the host stays up)"
+fi
 
 # ── 7. Nightly backup ──
+if want nightly-backup; then
+capture nightly-backup; cap_files "$BACKUP_BIN" "$BACKUP_UNIT.service" "$BACKUP_UNIT.timer"; cap_done
 OWNER="${SUDO_USER:-$(stat -c %U "$REPO_ROOT")}"
 cat >"$BACKUP_BIN" <<EOF
 #!/usr/bin/env bash
@@ -341,46 +644,41 @@ EOF
 systemctl daemon-reload
 systemctl enable --now homeserver-nightly-backup.timer >/dev/null
 echo "✔ homeserver-nightly-backup.timer enabled (03:00 daily, runs as $OWNER)"
+fi
 
 # ── 8. SELinux: let VMs read the NTFS (FUSE) media drive ──
+if want selinux; then
+capture selinux; cap_val sebool sh -c "getsebool virt_use_fusefs 2>/dev/null | awk '{print \$3}'"; cap_done
 if command -v setsebool >/dev/null && getsebool virt_use_fusefs >/dev/null 2>&1; then
   setsebool -P virt_use_fusefs on
-  echo "✔ SELinux virt_use_fusefs=$(getsebool virt_use_fusefs | awk '{print $3}') (VMs can open ISOs on /mnt/media)"
+  echo "✔ SELinux virt_use_fusefs=$(getsebool virt_use_fusefs | awk '{print $3}') (VMs can open ISOs on FUSE/NTFS drives)"
 else
   echo "- SELinux virt_use_fusefs: not applicable on this host (skipped)"
 fi
+fi
 
-# ── 9. Host firewall: default-deny inbound, only WireGuard open ──
-if command -v firewall-cmd >/dev/null && systemctl is-active --quiet firewalld; then
-  wan_if=$(ip route show default | awk '/^default/ {print $5; exit}')
-  zone=$(firewall-cmd --get-zone-of-interface="$wan_if" 2>/dev/null || true)
-  [ -n "$zone" ] || zone=$(firewall-cmd --get-default-zone)
-  changed=0
-  for proto in tcp udp; do
-    if firewall-cmd --permanent --zone="$zone" --query-port="1025-65535/$proto" >/dev/null 2>&1; then
-      firewall-cmd --permanent --zone="$zone" --remove-port="1025-65535/$proto" >/dev/null; changed=1
-    fi
-  done
-  if ! firewall-cmd --permanent --zone="$zone" --query-port="$WG_PORT/udp" >/dev/null 2>&1; then
-    firewall-cmd --permanent --zone="$zone" --add-port="$WG_PORT/udp" >/dev/null; changed=1
-  fi
-  if ! firewall-cmd --permanent --zone="$zone" --query-masquerade >/dev/null 2>&1; then
-    firewall-cmd --permanent --zone="$zone" --add-masquerade >/dev/null; changed=1
-  fi
-  [ "$changed" = 0 ] || firewall-cmd --reload >/dev/null
-  echo "✔ firewalld zone '$zone' ($wan_if): ports=$(firewall-cmd --zone="$zone" --list-ports) masquerade=$(firewall-cmd --zone="$zone" --query-masquerade)"
-else
-  echo "- firewalld not active: host firewall step skipped"
+# ── 9. Host firewall: default-deny inbound, only SSH + WireGuard open ──
+if want firewall; then
+  capture firewall; cap_val backend fw_backend
+  # shellcheck disable=SC2046  # one path per word
+  cap_files $(fw_lockdown_files); cap_done
+  fw_lockdown
 fi
 
 # ── 10. wg-easy host prerequisites: NAT modules + IPv6 forwarding ──
+if want wireguard; then
+capture wireguard; cap_files "$WG_MODULES" "$WG_SYSCTL"
+cap_val fwd sh -c 'sysctl -n net.ipv6.conf.all.forwarding; sysctl -n net.ipv6.conf.default.forwarding'; cap_done
 printf 'iptable_nat\nip6table_nat\n' >"$WG_MODULES"
 modprobe -a iptable_nat ip6table_nat
 printf 'net.ipv6.conf.all.forwarding=1\nnet.ipv6.conf.default.forwarding=1\n' >"$WG_SYSCTL"
 sysctl -q -p "$WG_SYSCTL"
 echo "✔ $WG_MODULES + $WG_SYSCTL (ip6table_nat loaded: $(lsmod | grep -c '^ip6table_nat'), ipv6 forwarding=$(sysctl -n net.ipv6.conf.all.forwarding))"
+fi
 
 # ── 11. Public DNS next to the router's ──
+if want dns; then
+capture dns; cap_files "$DNS_DROPIN"; cap_done
 if systemctl is-active --quiet systemd-resolved; then
   mkdir -p "$(dirname "$DNS_DROPIN")"
   printf '# Installed by homeserver docker/host-boot-safety.sh -- see item 11 there.\n[Resolve]\nDNS=%s\n' "$PUBLIC_DNS" >"$DNS_DROPIN"
@@ -389,7 +687,50 @@ if systemctl is-active --quiet systemd-resolved; then
 else
   echo "- systemd-resolved not active: public DNS step skipped"
 fi
+fi
 
+# ── 12. inotify limits for many containers ──
+if want inotify; then
+capture inotify; cap_files "$INOTIFY_SYSCTL"
+cap_val inst sysctl -n fs.inotify.max_user_instances; cap_val watches sysctl -n fs.inotify.max_user_watches; cap_done
+cat >"$INOTIFY_SYSCTL" <<EOF
+# Installed by homeserver docker/host-boot-safety.sh -- see that script, item 12.
+fs.inotify.max_user_instances = $INOTIFY_INSTANCES
+fs.inotify.max_user_watches = $INOTIFY_WATCHES
+EOF
+sysctl -q -p "$INOTIFY_SYSCTL"
+got_i=$(sysctl -n fs.inotify.max_user_instances); got_w=$(sysctl -n fs.inotify.max_user_watches)
+echo "✔ $INOTIFY_SYSCTL (max_user_instances=$got_i, max_user_watches=$got_w)"
+# A file sorting later in /etc/sysctl.d can set lower values again at boot: check what a full reload gives.
+sysctl -q --system
+[ "$(sysctl -n fs.inotify.max_user_instances)" -ge "$INOTIFY_INSTANCES" ] || echo "⚠ another sysctl file lowers fs.inotify.max_user_instances after a reload: grep -r inotify /etc/sysctl.d /etc/sysctl.conf"
+fi
+
+# ── 13. WireGuard's wg0 let through the firewall ──
+if want wg0-zone; then
+  capture wg0-zone
+  # shellcheck disable=SC2046  # one path per word
+  cap_files $(fw_wg0_files); cap_done
+  fw_wg0
+fi
+
+# ── 14. Remote browsers can't reach the LAN ──
+if want browser-lan-block; then
+capture browser-lan-block; cap_files "$LANBLOCK_BIN" "$LANBLOCK_UNIT" "$FW_LIB"; cap_done
+if ! docker network inspect homeserver >/dev/null 2>&1; then
+  echo "⚠ browser LAN block skipped: Docker network 'homeserver' not found yet. Start the stack once, then: make host-browser-lan-block"
+else
+  install -D -m 644 "$REPO_ROOT/docker/firewall.sh" "$FW_LIB"
+  install -m 755 "$REPO_ROOT/services/nginx-plain/browser-lan-block.sh" "$LANBLOCK_BIN"
+  install -m 644 "$REPO_ROOT/services/nginx-plain/browser-lan-block.service" "$LANBLOCK_UNIT"
+  systemctl daemon-reload
+  systemctl enable browser-lan-block.service >/dev/null
+  systemctl restart browser-lan-block.service
+  echo "✔ browser-lan-block.service enabled + applied ($(iptables -S DOCKER-USER | grep -c -- '--ctorigdst') DOCKER-USER rules)"
+fi
+fi
+
+if [ -n "$ONLY" ]; then echo; echo "Done ($ONLY). Status of every item: make host-check"; exit 0; fi
 echo
 echo "Done. Docker's mount ordering applies from the next boot; check with:"
 echo "  systemctl show docker -p RequiresMountsFor -p After | tr ' ' '\\n' | grep mnt"
@@ -401,4 +742,7 @@ echo "  systemctl list-timers homeserver-nightly-backup   # item 7: next 03:00 r
 echo "  getsebool virt_use_fusefs                # item 8: on"
 echo "  resolvectl status | sed -n 1,8p          # item 11: Global DNS Servers: $PUBLIC_DNS"
 echo "  lsmod | grep -E 'iptable_nat|ip6table_nat'   # item 10: both loaded (wg-easy)"
-echo "  firewall-cmd --list-all                  # item 9: ports = $WG_PORT/udp only, masquerade: yes"
+echo "  bash docker/firewall.sh status           # item 9: $(fw_backend), only ${FW_ALLOW} + $WG_PORT/udp open"
+echo "  sysctl fs.inotify.max_user_instances     # item 12: $INOTIFY_INSTANCES"
+echo "  make host-check                           # item 13: wg0-zone ✔"
+echo "  systemctl is-active browser-lan-block    # item 14: active"

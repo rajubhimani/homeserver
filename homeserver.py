@@ -2,7 +2,7 @@
 """homeserver.py — manage all homeserver services (Python port of homeserver.sh)
 
 Usage:
-  python homeserver.py <env> <up|down|restart|logs|update|backup|restore|snapshots|reset> <min|core|monitoring|daily|browser|office|automation-ai|extra|all|running|group:<name>|service...> [--profile <name>] [--no-backup] [--no-ml] [--no-wg] [--fresh] [--snapshot <ts>] [--yes]
+  python homeserver.py <env> <up|down|restart|logs|update|backup|restore|snapshots|reset> <min|core|monitoring|daily|browser|office|automation-ai|extra|all|running|group:<name>|service...> [--profile <name>] [--no-backup] [--no-ml] [--no-wg] [--fresh] [--snapshot <ts>] [--with-config] [--yes]
 
   Any command targeting a tier keyword (min/core/monitoring/daily/browser/office/automation-ai/extra/all/running),
   'group:<name>', or a bare bundle name (e.g. 'browser') prints the exact
@@ -107,18 +107,29 @@ shell at all, so none of that applies here — no workarounds needed.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
+import hmac
+import io
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
+import string
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
+
+import stack as stacklib
 
 # ── Paths & config ──────────────────────────────────────────────────
 
@@ -127,19 +138,29 @@ BASE_DIR = Path(__file__).resolve().parent
 # services/<name>/, one level deeper than the repo root — keeps the root
 # itself to just this script, service_data/, docker/, kubernetes/, and docs.
 SERVICES_DIR = BASE_DIR / "services"
-# service_data/data/<service>/  — live data, bind-mounted into containers
-# service_data/backup/<service>/<YYYYMMDD-HHMMSS>/  — timestamped snapshots
-# service_data/db_dump/<service>/<YYYYMMDD-HHMMSS>/  — logical Postgres dumps,
-#   used by 'migrate' (e.g. Debian->Alpine image migration) — see 'dump'/'migrate'
-# These stay directly under BASE_DIR, not SERVICES_DIR — service_data/ is a
-# sibling of services/, not nested inside it.
-SERVICE_DATA_ROOT = BASE_DIR / "service_data" / "data"
-BACKUP_ROOT = BASE_DIR / "service_data" / "backup"
-DB_DUMP_ROOT = BASE_DIR / "service_data" / "db_dump"
+# DATA_DIR (root .env, required) holds everything a service keeps:
+#   data/<service>/                       live data, bind-mounted into containers (snapshotted)
+#   cache/<service>/                      regenerable (never snapshotted)
+#   db_dump/<service>/<YYYYMMDD-HHMMSS>/  logical dumps for 'dump'/'migrate'
+# MEDIA_DIR (root .env, required) holds the big media folders: <service>/. BACKUP_ROOT (required) the snapshots.
+# Set below, once the root .env is read.
+LEGACY_DATA_DIR = BASE_DIR / "service_data"  # what every .env.example's ../../service_data/... means
+
+
+def env_value(raw: str) -> str:
+    """A .env value the way Docker Compose reads it: inside the quotes when quoted, else up to a ' #'
+    comment. The Makefile's envget and kubernetes/generate.py follow the same rule (test_env_parsing.py),
+    so make, these scripts and the containers never see different values."""
+    v = raw.strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        if end > 0:
+            return v[1:end]
+    return re.split(r"\s+#", v, maxsplit=1)[0].rstrip()
 
 
 def load_env_file(path: Path) -> dict[str, str]:
-    """Minimal KEY=VALUE .env parser — comments, blank lines, quoted values."""
+    """Minimal KEY=VALUE .env parser — comments, blank lines, quoted values (env_value)."""
     result: dict[str, str] = {}
     if not path.is_file():
         return result
@@ -150,10 +171,75 @@ def load_env_file(path: Path) -> dict[str, str]:
         key, _, val = line.partition("=")
         key = key.strip()
         val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        result[key] = val
+        result[key] = env_value(val)
     return result
+
+
+def _env_path(service: str, val: str) -> Path:
+    """A path from services/<service>/.env the way Compose reads it: absolute, ~, or relative to the service folder."""
+    p = Path(os.path.expanduser(val))
+    return Path(os.path.normpath(p if p.is_absolute() else SERVICES_DIR / service / p))
+
+
+def _under_data_dir(rel: Path) -> Path:
+    """service_data/<rel> moved to where DATA_DIR/MEDIA_DIR say: data/ -> SERVICE_DATA_ROOT, media/ -> MEDIA_DIR,
+    anything else (cache/, stacks/, ...) -> DATA_DIR."""
+    head, *rest = rel.parts or (".",)
+    if head == "data":
+        return SERVICE_DATA_ROOT.joinpath(*rest)
+    if head == "media":
+        return MEDIA_DIR.joinpath(*rest)
+    return DATA_DIR.joinpath(head, *rest)
+
+
+def managed_path_keys(service: str) -> list[str]:
+    """The service's path settings that follow DATA_DIR/MEDIA_DIR: DATA_ROOT, plus every key whose .env.example
+    value is under ../../service_data/ (UPLOAD_LOCATION, MEDIA_ROOT, CACHE_ROOT, MODELS_ROOT, ...)."""
+    example = load_env_file(SERVICES_DIR / service / ".env.example")
+    keys = [k for k, v in example.items() if _env_path(service, v).is_relative_to(LEGACY_DATA_DIR)] if example else []
+    return keys if "DATA_ROOT" in keys else ["DATA_ROOT", *keys]
+
+
+def service_path(service: str, key: str) -> Path | None:
+    """Where a service's path setting KEY lives on the host. A value in its .env that points somewhere else
+    (absolute, ~, or relative to the service folder) wins. Empty, unset, or anywhere under the repo's
+    service_data/ (every .env.example default) follows DATA_DIR/MEDIA_DIR, so existing .env files move with
+    them. None when KEY isn't a path setting at all."""
+    val = load_env_file(SERVICES_DIR / service / ".env").get(key, "").strip()
+    if not val:
+        val = load_env_file(SERVICES_DIR / service / ".env.example").get(key, "").strip()
+        if not val:
+            return None
+    p = _env_path(service, val)
+    return _under_data_dir(p.relative_to(LEGACY_DATA_DIR)) if p.is_relative_to(LEGACY_DATA_DIR) else p
+
+
+_MOUNT_BELOW = re.compile(r"\$\{(\w+)[^}]*\}/([^:\s\"']+):")
+
+
+def mounted_subfolders(service: str, compose_texts: list[str]) -> list[Path]:
+    """Host folders a compose file bind-mounts below one of the service's path settings (${DATA_ROOT}/home:...).
+    Docker creates a missing bind source as root, which an image running as uid 1000 then can't write (code-server
+    crash-looped on its root-owned home); 'up' creates these as the host user first, as it does the roots. A source
+    with a file extension (${DATA_ROOT}/cert.p12) is a file the user provides, so it is left alone."""
+    keys = set(managed_path_keys(service))
+    found: list[Path] = []
+    for text in compose_texts:
+        for key, rest in _MOUNT_BELOW.findall(text):
+            if key not in keys or Path(rest).suffix:
+                continue
+            root = data_root_for(service) if key == "DATA_ROOT" else service_path(service, key)
+            if root:
+                found.append(root / rest)
+    return found
+
+
+def data_root_for(service: str) -> Path:
+    """Where a service's DATA_ROOT lives on the host: a custom DATA_ROOT from its .env, else the automatic
+    SERVICE_DATA_ROOT/<service>. Every caller (compose's DATA_ROOT, backup, restore, reset, mount check) goes
+    through this, so a custom path is backed up and restored from where the data really is."""
+    return service_path(service, "DATA_ROOT") or SERVICE_DATA_ROOT / service
+
 
 
 def load_services_json(path: Path) -> dict:
@@ -171,8 +257,27 @@ def load_services_json(path: Path) -> dict:
 
 _ROOT_ENV = load_env_file(BASE_DIR / ".env")
 
+
+def root_path(root_env: dict[str, str], key: str) -> Path | None:
+    """A folder from the root .env: absolute, ~, or relative to this repo. Unset or empty = None: never guessed."""
+    val = root_env.get(key, "").strip()
+    return Path(os.path.normpath(BASE_DIR / os.path.expanduser(val))) if val else None
+
+
+# Where data, media and snapshots live: set by the user in the root .env, each one, or not at all (decided
+# 2026-12-10). A guessed default once sent restore-host-config to the repo's service_data/ when the root .env was
+# missing, where it reported "no snapshot" instead of "location unknown". None until set; every command that
+# touches data checks paths_ready() first, and other tools use require_path().
+PATH_KEYS = ("DATA_DIR", "MEDIA_DIR", "BACKUP_ROOT")
+DATA_DIR = root_path(_ROOT_ENV, "DATA_DIR")
+MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR")
+SERVICE_DATA_ROOT = DATA_DIR / "data" if DATA_DIR else None
+DB_DUMP_ROOT = DATA_DIR / "db_dump" if DATA_DIR else None
+
 DOMAIN = _ROOT_ENV.get("DOMAIN", "yourdomain.com")
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
+# dev or prod for the commands that take no env argument (check-config, env, start, stop, add, remove, setup).
+HOMESERVER_ENV_DEFAULT = _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
 # WG_TUNNEL=off (root .env): this machine doesn't run the WireGuard VPN (a laptop/dev box next to the 24/7 server).
 # wg-easy then behaves like a manual-tier service, prod never asks to start it, and services start without their
 # 10.8.0.1 port mapping. Default on = the server's behaviour.
@@ -184,6 +289,16 @@ DOCKER_SOCKET = _ROOT_ENV.get("DOCKER_SOCKET", "/var/run/docker.sock")
 # subnet on 2026-10-05, Docker picked 172.19.0.0/16 instead of the old 172.18.0.0/16 and every browser failed to
 # create ("no configured subnet contains IP address"). Set HOMESERVER_SUBNET in the root .env to change it.
 HOMESERVER_SUBNET = _ROOT_ENV.get("HOMESERVER_SUBNET", "172.19.0.0/16")
+# HOMESERVER_USERS (root .env): how many people use this server. Every compose.yml memory limit is sized for
+# SIZING_BASELINE_USERS (a household). Above that, each container with a "per_user_memory" rate in
+# services.json gets <compose limit> + rate x (users - baseline), through a throwaway override written by
+# _sizing_override(). Below the baseline nothing shrinks: the compose limits are already the small-home size.
+SIZING_BASELINE_USERS = 5
+try:
+    HOMESERVER_USERS = max(1, int(_ROOT_ENV.get("HOMESERVER_USERS", str(SIZING_BASELINE_USERS))))
+except ValueError:
+    print(f"HOMESERVER_USERS={_ROOT_ENV.get('HOMESERVER_USERS')!r} in .env: needs a whole number of users", file=sys.stderr)
+    sys.exit(1)
 
 
 def browser_net(subnet: str = HOMESERVER_SUBNET) -> str:
@@ -201,6 +316,40 @@ BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 # reset-backup-<ts> folders (each reset's verified pre-wipe snapshot) to keep
 # per service; they never count against BACKUP_RETENTION. -1 = unlimited.
 RESET_BACKUP_RETENTION = int(_ROOT_ENV.get("RESET_BACKUP_RETENTION", "5"))
+# Every service's snapshots: <BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*, and _host/.
+BACKUP_ROOT = root_path(_ROOT_ENV, "BACKUP_ROOT")
+
+
+def missing_paths() -> list[str]:
+    return [k for k in PATH_KEYS if globals()[k] is None]
+
+
+def paths_ready() -> bool:
+    """True when DATA_DIR, MEDIA_DIR and BACKUP_ROOT are all set; otherwise say which aren't, and how to get the
+    root .env back if it was lost."""
+    missing = missing_paths()
+    if missing:
+        error(f"{', '.join(missing)} not set in the root .env ({BASE_DIR / '.env'}): nothing is guessed")
+        error("  set them there (see .env.example), or, if the .env was lost, bring it back from a backup:")
+        error("  uv run homeserver.py restore-host-config --from <the folder your snapshots are in>")
+    return not missing
+
+
+def require_path(key: str) -> Path:
+    """DATA_DIR, MEDIA_DIR or BACKUP_ROOT for a tool outside main() (kubernetes/): stops when it isn't set."""
+    val = globals()[key]
+    if val is None:
+        sys.exit(f"{key} is not set in the root .env ({BASE_DIR / '.env'}): set it (see .env.example)")
+    return val
+# Config in snapshots: the git-ignored files of the repo under CONFIG_ROOT. A service's snapshot carries those under
+# services/<service>/; the rest (root .env, kubernetes/.env, ...) goes in <BACKUP_ROOT>/_host/<ts>/. Unencrypted for
+# now (decided 2026-12-09): archives are mode 600 in 700 folders. The host fixes' saved originals
+# (/var/lib/homeserver-host/original) are left out on purpose: they're lost only with the OS, and a fresh OS has
+# nothing to revert.
+CONFIG_ROOT = BASE_DIR
+HOST_SNAPSHOT = "_host"
+CONFIG_MAX_BYTES = 5 * 1024 * 1024  # config is small; anything bigger is a stray log or dump, not a setting
+CONFIG_SKIP_SUFFIXES = (".log",)
 # 'subprocess' (default, zero extra deps) or 'python-on-whales' (optional —
 # uv sync --extra docker-sdk) for typed exceptions/structured errors instead
 # of parsed CLI text. Both call the same underlying docker/docker compose CLI
@@ -352,6 +501,34 @@ PROXY_STANDBY = "nginx"
 
 # Timeout in seconds to wait for a service to become healthy
 HEALTH_TIMEOUT = 180
+
+
+def private_file_sh(path: str, folder: str) -> str:
+    """Shell that makes a file a container just wrote mode 600, owned like `folder` (the host folder it sits in).
+    Archives and dumps hold secrets; the container runs as root, and on rootless Podman root is the host user, so
+    taking the folder's owner works for both."""
+    # `path`/`folder` are code-made names (timestamps, Docker volume names), so plain '...' quoting is enough.
+    # A refused chown (NFS root_squash, userns-remap) keeps root's 600 file rather than failing the backup.
+    return f"{{ chown \"$(stat -c %u:%g '{folder}')\" '{path}' || true; }} && chmod 600 '{path}'"
+
+
+def tar_to_backup_cmd(archive_name: str) -> str:
+    """Shell for the throwaway alpine container that tars /from into /backup/<archive_name>. Written as
+    <name>.part, read back with gzip -t, and only then renamed: a file under its final name is always a
+    complete archive, and a failed run leaves nothing that looks like one (reset and restore trust names).
+    The archive is mode 600 and owned by the snapshot folder's owner: it can hold database files and secrets."""
+    part = f"/backup/{archive_name}.part"
+    return (f"umask 077 && tar czf '{part}' -C /from . && gzip -t '{part}' && {private_file_sh(part, '/backup')}"
+            f" && mv '{part}' '/backup/{archive_name}' || {{ rm -f '{part}'; exit 1; }}")
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write a file only its owner can read (database dumps hold password hashes and app secrets)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if hasattr(os, "fchmod"):  # O_CREAT's mode only applies to a new file: tighten an existing one before writing
+        os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
 
 # ── Output helpers ──────────────────────────────────────────────────
 
@@ -806,14 +983,14 @@ class SubprocessBackend(DockerBackend):
     def tar_volume_to(self, volume: str, dest_dir: Path, archive_name: str) -> bool:
         args = [
             "run", "--rm", "-v", f"{volume}:/from:ro", "-v", f"{dest_dir}:/backup", "alpine:3.21",
-            "sh", "-c", f"tar czf /backup/{archive_name} -C /from .",
+            "sh", "-c", tar_to_backup_cmd(archive_name),
         ]
         return self._run(args).returncode == 0
 
     def tar_dir_to(self, host_dir: Path, dest_dir: Path, archive_name: str) -> bool:
         args = [
             "run", "--rm", "-v", f"{host_dir}:/from:ro", "-v", f"{dest_dir}:/backup", "alpine:3.21",
-            "sh", "-c", f"tar czf /backup/{archive_name} -C /from .",
+            "sh", "-c", tar_to_backup_cmd(archive_name),
         ]
         return self._run(args).returncode == 0
 
@@ -839,8 +1016,9 @@ class SubprocessBackend(DockerBackend):
         for host, name in mounts.items():
             args += ["-v", f"{Path(host).resolve()}:/src/{name}:ro"]
         args += ["-v", f"{dest_file.parent.resolve()}:/out", "alpine:3.21", "sh", "-c",
-                 "cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
-                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"]
+                 "umask 077 && cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
+                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"
+                 + f" && {private_file_sh(f'/out/{dest_file.name}', '/out')}"]
         proc = subprocess.run(args, input="\n".join(members).encode(), capture_output=True)
         return proc.returncode == 0, (proc.stderr or b"").decode(errors="replace")
 
@@ -1100,7 +1278,7 @@ class PythonOnWhalesBackend(DockerBackend):
     def tar_volume_to(self, volume: str, dest_dir: Path, archive_name: str) -> bool:
         try:
             self._docker.run(
-                "alpine:3.21", ["sh", "-c", f"tar czf /backup/{archive_name} -C /from ."],
+                "alpine:3.21", ["sh", "-c", tar_to_backup_cmd(archive_name)],
                 volumes=[(volume, "/from", "ro"), (dest_dir, "/backup")],
                 remove=True,
             )
@@ -1112,7 +1290,7 @@ class PythonOnWhalesBackend(DockerBackend):
     def tar_dir_to(self, host_dir: Path, dest_dir: Path, archive_name: str) -> bool:
         try:
             self._docker.run(
-                "alpine:3.21", ["sh", "-c", f"tar czf /backup/{archive_name} -C /from ."],
+                "alpine:3.21", ["sh", "-c", tar_to_backup_cmd(archive_name)],
                 volumes=[(host_dir, "/from", "ro"), (dest_dir, "/backup")],
                 remove=True,
             )
@@ -1155,8 +1333,9 @@ class PythonOnWhalesBackend(DockerBackend):
         for host, name in mounts.items():
             args += ["-v", f"{Path(host).resolve()}:/src/{name}:ro"]
         args += ["-v", f"{dest_file.parent.resolve()}:/out", "alpine:3.21", "sh", "-c",
-                 "cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
-                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"]
+                 "umask 077 && cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
+                 + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"
+                 + f" && {private_file_sh(f'/out/{dest_file.name}', '/out')}"]
         proc = subprocess.run(args, input="\n".join(members).encode(), capture_output=True)
         return proc.returncode == 0, (proc.stderr or b"").decode(errors="replace")
 
@@ -1275,11 +1454,60 @@ def compose_files(service: str, env: str) -> list[Path]:
         podman_file = d / "compose.podman.yml"
         if podman_file.is_file():
             files.append(podman_file)
+    sizing = _sizing_override(service, files)
+    if sizing:
+        files.append(sizing)
     if env == "prod" and (not WG_TUNNEL or (NO_WG_START and not wg_tunnel_up() and not nonlocal_bind_enabled())):
         no_wg = _without_tunnel_ports(service, files)
         if no_wg:
             files.append(no_wg)
     return files
+
+
+def memory_mib(value) -> int | None:
+    """A Compose memory value in MiB, rounded up: '512M', '2G', '1536m', '2gb', or plain bytes (the form
+    'compose config --format json' prints). None when it isn't a literal size (e.g. an unresolved ${VAR})."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kmg]?)i?b?", str(value).strip().lower())
+    if not m:
+        return None
+    mib = float(m.group(1)) * {"": 1 / 2**20, "k": 1 / 1024, "m": 1, "g": 1024}[m.group(2)]
+    return int(-(-mib // 1))
+
+
+def scaled_memory(base, rate, users: int, baseline: int = SIZING_BASELINE_USERS) -> int | None:
+    """Memory limit in MiB for `users` people: the compose limit (sized for `baseline`) plus `rate` per extra
+    user, rounded up to a 64 MiB step. Never below the compose limit. None if either value isn't a size."""
+    b, r = memory_mib(base), memory_mib(rate)
+    if b is None or r is None:
+        return None
+    total = b + r * max(0, users - baseline)
+    return -(-total // 64) * 64 if total > b else b
+
+
+def _sizing_override(service: str, files: list[Path]) -> Path | None:
+    """HOMESERVER_USERS is above the household baseline: write a throwaway override that raises the memory
+    limit of each container listed in the service's services.json "per_user_memory" (see scaled_memory).
+    Containers without a rate keep their compose limit — their load doesn't grow with users (caches,
+    one-shot helpers, single-user apps). None when nothing changes."""
+    rates = (_SERVICES_BY_SLUG.get(service) or {}).get("per_user_memory") or {}
+    if HOMESERVER_USERS <= SIZING_BASELINE_USERS or not rates:
+        return None
+    services = BACKEND.compose_config(files, {**os.environ, **compose_env(service)}).get("services", {})
+    lines, raised = ["services:"], []
+    for name, rate in rates.items():
+        svc = services.get(name) or {}
+        base = ((svc.get("deploy") or {}).get("resources") or {}).get("limits", {}).get("memory") or svc.get("mem_limit")
+        new = scaled_memory(base, rate, HOMESERVER_USERS) if base else None
+        if new is None or new == memory_mib(base):
+            continue
+        lines += [f"  {name}:", "    deploy:", "      resources:", "        limits:", f"          memory: {new}M"]
+        raised.append(f"{name} {new}M")
+    if not raised:
+        return None
+    path = Path(tempfile.gettempdir()) / f"homeserver-sizing-{service}.yml"
+    path.write_text("\n".join(lines) + "\n")
+    info(f"HOMESERVER_USERS={HOMESERVER_USERS}: {service} memory limits raised: {', '.join(raised)}")
+    return path
 
 
 def _without_tunnel_ports(service: str, files: list[Path]) -> Path | None:
@@ -1324,7 +1552,13 @@ def compose_files_all(service: str) -> list[Path]:
 
 def compose_env(service: str) -> dict[str, str]:
     env = dict(os.environ)
-    env["DATA_ROOT"] = str(SERVICE_DATA_ROOT / service)
+    # Every path setting, resolved: the shell env wins over the service's .env in Compose's interpolation.
+    for key in managed_path_keys(service):
+        if (p := service_path(service, key)) is not None:
+            env[key] = str(p)
+    env["DATA_ROOT"] = str(data_root_for(service))
+    env["DATA_DIR"] = str(DATA_DIR)
+    env["MEDIA_DIR"] = str(MEDIA_DIR)
     env["DOMAIN"] = DOMAIN
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
@@ -1544,6 +1778,8 @@ def shared_db_ready(service: str, env: str, provision: bool = True) -> bool:
     provision its database. No-op for services without "shared_db". Safe to
     call from anywhere — starting is idempotent; only stopping is
     reference-counted (release_shared_dbs, from main())."""
+    if not shared_cache_ready(service, env, provision):
+        return False
     ext = shared_db_external(service)
     if ext:
         info(f"{service}: database on outside host {ext} (DB_HOST) — shared server not used")
@@ -1571,16 +1807,19 @@ def release_shared_dbs(env: str) -> None:
         do_down(container, env, None)
 
 
-def dump_shared_db(service: str, dest_dir: Path, ts: str) -> Path | None:
+def dump_shared_db(service: str, dest_dir: Path, ts: str) -> bool:
     """Logical dump of the service's own database(s) on its shared server into
     dest_dir — the per-app part of a snapshot (a volume tar of the shared
     server would hold every app's data at once). Postgres: one custom-format
-    file per database; MariaDB: one SQL file per database."""
+    file per database; MariaDB: one SQL file per database. True only when
+    every database was dumped."""
     c = shared_db_creds(service)
     if not c or BACKEND.container_status(c["container"]) != "running":
-        return None
+        if c:
+            error(f"  {c['container']} isn't running: {service}'s database can't be dumped")
+        return False
     admin_user, admin_pw = shared_admin(c["engine"])
-    last = None
+    all_ok = True
     for db in [c["db"]] + c["extra_dbs"]:
         if c["engine"] == "postgres":
             ok, data, err = BACKEND.db_pg_dump(c["container"], admin_user, db)
@@ -1594,12 +1833,14 @@ def dump_shared_db(service: str, dest_dir: Path, ts: str) -> Path | None:
             fname = f"{service}_shareddb_{db}_{ts}.sql"
         if not ok:
             error(f"  failed to dump {db} from {c['container']}: {err.strip()}")
+            all_ok = False
             continue
-        (dest_dir / fname).write_bytes(data)
-        last = dest_dir / fname
+        part = dest_dir / f"{fname}.part"   # same rule as the tars: only a complete file gets the real name
+        write_private(part, data)
+        part.rename(dest_dir / fname)
         shown = dest_dir.relative_to(BASE_DIR) if dest_dir.is_relative_to(BASE_DIR) else dest_dir
         success(f"  {c['container']}/{db} -> {shown}/{fname}")
-    return last
+    return all_ok
 
 
 def restore_shared_db(service: str, snap_dir: Path) -> bool:
@@ -1672,6 +1913,173 @@ def drop_shared_db(service: str) -> bool:
     return ok
 
 
+# ── Shared cache (Valkey) ───────────────────────────────────────────
+#
+# Services that declare "shared_cache" in services.json get their own Valkey
+# ACL login on the one shared server (services/valkey), limited to keys under
+# their own prefix, instead of running a <service>-redis container. Unlike
+# shared_db this server is an ordinary 'extra' service you may also use by
+# hand, so it is started on demand but never stopped automatically. Valkey
+# has no per-app databases (ACLs can't restrict SELECT n), so the isolation
+# is the key prefix (written literally, ending in a separator, e.g. "myapp:"):
+# an app must be able to set one. See docs/services/valkey.md.
+
+SHARED_CACHE_SERVICE = "valkey"
+# Commands a shared-cache login may NOT run: everything dangerous/admin
+# (FLUSHALL, KEYS, CONFIG, ACL, DEBUG, ...), except the few clients call on
+# connect (INFO for version checks, CLIENT SETNAME/SETINFO/ID).
+SHARED_CACHE_ACL_RULES = "+@all -@dangerous -@admin +info +client|setname +client|setinfo +client|id"
+_CACHE_SAFE = re.compile(r"^[A-Za-z0-9._~-]+$")
+# The app's key prefix, exactly as the app writes it, ending in a separator so
+# "app:" can never also match another app's "application:" keys.
+_CACHE_PREFIX = re.compile(r"^[A-Za-z0-9._~:-]*[:._-]$")
+
+
+def shared_cache_external(service: str) -> str | None:
+    """The outside cache host a "shared_cache" app is pointed at, or None
+    (CACHE_HOST in its own .env; default: the shared server's name)."""
+    if not _SERVICES_BY_SLUG.get(service, {}).get("shared_cache"):
+        return None
+    host = load_env_file(SERVICES_DIR / service / ".env").get("CACHE_HOST", "").strip()
+    return host if host and host != SHARED_CACHE_SERVICE else None
+
+
+def shared_cache_creds(service: str) -> dict | None:
+    """Resolve a service's "shared_cache" spec (key names in its .env, or
+    '=literal') into user/password/prefix. None if it doesn't use the shared
+    cache or its CACHE_HOST points outside the stack."""
+    spec = _SERVICES_BY_SLUG.get(service, {}).get("shared_cache")
+    if not spec or shared_cache_external(service):
+        return None
+    env_vals = load_env_file(SERVICES_DIR / service / ".env")
+
+    def resolve(key: str) -> str:
+        return key[1:] if key.startswith("=") else env_vals.get(key, "")
+
+    return {k: resolve(spec[k]) for k in ("user", "password", "prefix")}
+
+
+def _cache_admin_password() -> str:
+    return load_env_file(SERVICES_DIR / SHARED_CACHE_SERVICE / ".env").get("VALKEY_PASSWORD", "")
+
+
+def shared_cache_cli(commands: list[str]) -> tuple[bool, str]:
+    """Run valkey-cli commands as the admin. Commands go on stdin and the
+    admin password in the environment, so no secret reaches the process list.
+    valkey-cli exits 0 even for a refused command, so every output line must
+    be OK for the batch to count as successful."""
+    ok, out, err = BACKEND.db_exec(
+        SHARED_CACHE_SERVICE, ["valkey-cli", "--no-auth-warning"],
+        input=("\n".join(commands) + "\n").encode(), env={"REDISCLI_AUTH": _cache_admin_password()},
+    )
+    text = out.decode(errors="replace")
+    lines = [l for l in text.splitlines() if l.strip()]
+    return ok and all(l.strip() == "OK" for l in lines), (text + err).strip()
+
+
+def provision_shared_cache(service: str) -> bool:
+    """Idempotently create/refresh the service's ACL login on the shared
+    Valkey (password reset to whatever its .env says) and persist it with
+    ACL SAVE, so the login survives a Valkey restart."""
+    c = shared_cache_creds(service)
+    if not c:
+        return True
+    if not all(c.values()):
+        error(f"{service}: shared_cache spec in services.json didn't resolve a user/password/prefix from services/{service}/.env")
+        return False
+    bad = [k for k in ("user", "password") if not _CACHE_SAFE.match(c[k])]
+    if bad:
+        error(f"{service}: shared cache {', '.join(bad)} may only contain letters, digits and . _ ~ - ")
+        return False
+    if not _CACHE_PREFIX.match(c["prefix"]):
+        error(f"{service}: shared cache prefix must end in one of : . _ - (e.g. 'myapp:'), got {c['prefix']!r}")
+        return False
+    if c["user"] == "default":
+        error(f"{service}: 'default' is the admin login of the shared cache — choose another CACHE_USER")
+        return False
+    pat = f"{c['prefix']}*"
+    ok, msg = shared_cache_cli([
+        f"ACL SETUSER {c['user']} reset on >{c['password']} ~{pat} &{pat} {SHARED_CACHE_ACL_RULES}",
+        "ACL SAVE",
+    ])
+    if not ok:
+        error(f"{service}: couldn't create its login on {SHARED_CACHE_SERVICE}: {msg}")
+    return ok
+
+
+def ensure_shared_cache(env: str) -> bool:
+    if BACKEND.container_status(SHARED_CACHE_SERVICE) == "running" and BACKEND.container_health(SHARED_CACHE_SERVICE) == "healthy":
+        return True
+    info(f"Starting shared cache {SHARED_CACHE_SERVICE}...")
+    return do_up(SHARED_CACHE_SERVICE, env, None)
+
+
+def shared_cache_ready(service: str, env: str, provision: bool = True) -> bool:
+    """Start the shared Valkey if needed and provision the service's login.
+    No-op for services without "shared_cache". Never stops it afterwards."""
+    ext = shared_cache_external(service)
+    if ext:
+        info(f"{service}: cache on outside host {ext} (CACHE_HOST) — shared cache not used")
+        return True
+    if not shared_cache_creds(service):
+        return True
+    if not ensure_shared_cache(env):
+        error(f"{SHARED_CACHE_SERVICE} failed to start — {service} can't come up without it")
+        return False
+    return provision_shared_cache(service) if provision else True
+
+
+def drop_shared_cache(service: str) -> bool:
+    """Reset only: delete every key under the service's prefix, then its
+    login. Other apps' keys and logins are untouched."""
+    c = shared_cache_creds(service)
+    if not c or BACKEND.container_status(SHARED_CACHE_SERVICE) != "running":
+        return True
+    if not (_CACHE_PREFIX.match(c["prefix"]) and _CACHE_SAFE.match(c["user"])):
+        return True  # provisioning refused these names, so nothing was ever created
+    auth = {"REDISCLI_AUTH": _cache_admin_password()}
+    ok, keys, err = BACKEND.db_exec(
+        SHARED_CACHE_SERVICE, ["valkey-cli", "--no-auth-warning", "--scan", "--pattern", f"{c['prefix']}*"], env=auth,
+    )
+    names = [k for k in keys.decode(errors="replace").splitlines() if k and not re.search(r"[\s\"]", k)]
+    cmds = [f"UNLINK {' '.join(names[i:i + 500])}" for i in range(0, len(names), 500)]
+    # ACL DELUSER answers with a count rather than OK, so check for ERR.
+    done, out, err2 = BACKEND.db_exec(
+        SHARED_CACHE_SERVICE, ["valkey-cli", "--no-auth-warning"],
+        input=("\n".join(cmds + [f"ACL DELUSER {c['user']}", "ACL SAVE"]) + "\n").encode(), env=auth,
+    )
+    if not (ok and done) or "ERR" in out.decode(errors="replace"):
+        error(f"  couldn't remove {service}'s login/keys on {SHARED_CACHE_SERVICE}: {(err + err2).strip()}")
+        return False
+    return True
+
+def do_list(which: str) -> int:
+    """Flat name list of running ('up') or stopped ('down') services."""
+    running = set(get_running_services())
+    all_services = (
+        SERVICES_MIN
+        + SERVICES_CORE
+        + SERVICES_MONITORING
+        + SERVICES_DAILY
+        + SERVICES_BROWSER
+        + SERVICES_OFFICE
+        + SERVICES_AUTOMATION_AI
+        + SERVICES_EXTRA
+        + SERVICES_MANUAL
+    )
+    up = [s for s in all_services if s in running]
+    down = [s for s in all_services if s not in running]
+    if which == "up":
+        header(f"Running services ({len(up)}):")
+        for s in up:
+            print(f"  {GREEN}●{RESET} {s}")
+    else:
+        header(f"Stopped services ({len(down)}):")
+        for s in down:
+            print(f"  ○ {s}")
+    return 0
+
+
 def do_status() -> int:
     running = set(get_running_services())
     all_services = (
@@ -1696,6 +2104,7 @@ def do_status() -> int:
         print()
 
     header("Service status (● running, ○ stopped):")
+    show_stack_status(running)
     show_tier("MIN", SERVICES_MIN)
     show_tier("CORE", SERVICES_CORE)
     show_tier("MONITORING", SERVICES_MONITORING)
@@ -1838,10 +2247,14 @@ def list_snapshots(service: str) -> list[Path]:
     recent snapshots first (found 2026-10-02). Such folders are left alone:
     never restored by default, never pruned; restore one explicitly with
     --snapshot <name>."""
-    svc_dir = BACKUP_ROOT / service
-    if not svc_dir.is_dir():
+    return snapshot_dirs(BACKUP_ROOT / service)
+
+
+def snapshot_dirs(folder: Path) -> list[Path]:
+    """The timestamp-named snapshot folders in one service's backup folder, oldest first."""
+    if not folder.is_dir():
         return []
-    return sorted(p for p in svc_dir.iterdir() if p.is_dir() and SNAPSHOT_NAME.match(p.name))
+    return sorted(p for p in folder.iterdir() if p.is_dir() and SNAPSHOT_NAME.match(p.name))
 
 
 RESET_BACKUP_NAME = re.compile(r"^reset-backup-\d{8}-\d{6}$")
@@ -1869,23 +2282,26 @@ def prune_snapshots(service: str) -> None:
     if BACKUP_RETENTION == -1:
         return
     snaps = list_snapshots(service)
-    excess = max(0, len(snaps) - BACKUP_RETENTION)
+    excess = max(0, len(snaps) - max(1, BACKUP_RETENTION))  # 0 would delete the snapshot just taken
     for old in snaps[:excess]:
         shutil.rmtree(old, ignore_errors=True)
 
 
-def backup_service(service: str) -> None:
+def backup_service(service: str) -> bool:
     """Tar every named volume + the service's data dir into a new timestamped
-    snapshot, then prune old snapshots beyond BACKUP_RETENTION."""
+    snapshot, then prune old snapshots beyond BACKUP_RETENTION. False when any
+    part failed: the folder is renamed failed-<ts> (list_snapshots, restore and
+    reset never pick it) and nothing is pruned, so repeated failures can't push
+    the good snapshots out."""
     vols = BACKEND.volumes_for_project(service)
-    service_data_dir = SERVICE_DATA_ROOT / service
+    service_data_dir = data_root_for(service)
     has_shared_db = bool(shared_db_creds(service)) and shared_db_exists(service)
     ext = shared_db_external(service)
     if ext:
         warn(f"{service}: database is on outside host {ext} (DB_HOST) — not in this snapshot; use that provider's backups")
 
     if not vols and not service_data_dir.is_dir() and not has_shared_db:
-        return  # nothing to back up
+        return True  # nothing to back up
 
     declared = declared_volumes(service)
     prefix = f"{service}_"
@@ -1899,27 +2315,52 @@ def backup_service(service: str) -> None:
     ts = time.strftime("%Y%m%d-%H%M%S")
     snap_dir = BACKUP_ROOT / service / ts
     snap_dir.mkdir(parents=True, exist_ok=True)
-    info(f"Backing up {service} -> service_data/backup/{service}/{ts}/")
+    snap_dir.chmod(0o700)  # archives hold secrets (.env, database dumps)
+    info(f"Backing up {service} -> {snap_dir}/")
 
     # Timestamp in the filename too (not just the parent dir) so a file keeps
     # its identity if ever copied/moved out of its snapshot folder.
+    failed: list[str] = []
     for v in vols:
         fname = f"{v}_{ts}.tar.gz"
         if BACKEND.tar_volume_to(v, snap_dir, fname):
-            success(f"  {v} -> service_data/backup/{service}/{ts}/{fname}")
+            success(f"  {v} -> {snap_dir}/{fname}")
         else:
             error(f"  failed to back up volume {v}")
+            failed.append(v)
 
     if service_data_dir.is_dir():
         fname = f"service_data_{ts}.tar.gz"
-        BACKEND.tar_dir_to(service_data_dir, snap_dir, fname)
-        success(f"  service_data -> service_data/backup/{service}/{ts}/{fname}")
+        if BACKEND.tar_dir_to(service_data_dir, snap_dir, fname):
+            success(f"  service_data -> {snap_dir}/{fname}")
+        else:
+            error(f"  failed to back up {service_data_dir}")
+            failed.append("service_data")
+
+    # Its git-ignored config (.env, ...): without it the data may be unreadable (Firefly's APP_KEY).
+    # A file gone since the last snapshot keeps that snapshot's copy (carried_config).
+    config = service_config_files(service)
+    carried = carried_config(service, config)
+    if config or carried:
+        fname = f"config_{ts}.tar.gz"
+        if write_config_archive(config, snap_dir, fname, carried=carried):
+            names = [str(p) for p in config] + [f"{n} (carried)" for n in sorted(carried)]
+            success(f"  config ({', '.join(names)}) -> {snap_dir}/{fname}")
+        else:
+            failed.append("config")
 
     # The app's own database(s) on its shared server, as logical dumps.
-    if has_shared_db:
-        dump_shared_db(service, snap_dir, ts)
+    if has_shared_db and not dump_shared_db(service, snap_dir, ts):
+        failed.append("shared database")
 
+    if failed:
+        aside = snap_dir.with_name(f"failed-{ts}")
+        snap_dir.rename(aside)
+        error(f"  snapshot of {service} incomplete ({', '.join(failed)}): kept as {aside}/ for a look,")
+        error("  not used by restore/reset, and no older snapshot was pruned")
+        return False
     prune_snapshots(service)
+    return True
 
 
 def list_dumps(service: str) -> list[Path]:
@@ -1942,6 +2383,247 @@ def do_snapshots(service: str) -> None:
         size_bytes = sum(f.stat().st_size for f in snap.rglob("*") if f.is_file())
         size_mb = size_bytes / (1024 * 1024)
         print(f"  {snap.name}  ({size_mb:.1f} MB)")
+
+
+# ── Config in snapshots ──────────────────────────────────────────────
+
+CONFIG_ARCHIVE_PREFIX = "config_"
+ARCHIVE_TS_SUFFIX = re.compile(r"_\d{8}-\d{6}$")
+
+
+def volume_archives(snap: Path) -> list[tuple[str, Path]]:
+    """(volume name, archive) for each named-volume archive in a snapshot folder. The one place that tells a
+    volume archive from the others: service_data_<ts> (the data folder) and config_<ts> (repo files) are not
+    volumes. Two copies of this rule drifted once: up's restore_lost_state turned config_<ts>.tar.gz into a
+    volume named "config" (2026-12-10). Names end in _<YYYYMMDD-HHMMSS>, stripped from the file name, never
+    taken from the folder's name (a renamed reset-backup-<ts> folder would restore into "<vol>_<ts>"); older
+    snapshots have no suffix, and both forms work."""
+    out = []
+    for f in sorted(snap.glob("*.tar.gz")):
+        base = ARCHIVE_TS_SUFFIX.sub("", f.name[: -len(".tar.gz")])
+        if base == "service_data" or f.name.startswith(CONFIG_ARCHIVE_PREFIX):
+            continue
+        out.append((base, f))
+    return out
+
+
+def config_files() -> list[Path]:
+    """The repo's git-ignored files, relative to CONFIG_ROOT: .env secrets and the like. Folders git ignores
+    whole (.venv, research/, caches) are not config and stay out, as do logs and anything over CONFIG_MAX_BYTES.
+    Without git (or outside a clone) falls back to the root .env and every services/*/.env."""
+    try:
+        listed = archive_ignored_paths() if (CONFIG_ROOT / ".git").exists() else None
+    except OSError as exc:
+        warn(f"git failed ({exc}): config backup falls back to the .env files")
+        listed = None
+    if listed is None:
+        listed = [str(p.relative_to(CONFIG_ROOT)) for p in [CONFIG_ROOT / ".env", *CONFIG_ROOT.glob("services/*/.env")]]
+    out = []
+    for rel in listed:
+        path = CONFIG_ROOT / rel
+        if not path.is_file() or path.is_symlink() or path.name.endswith(CONFIG_SKIP_SUFFIXES):
+            continue
+        if path.stat().st_size > CONFIG_MAX_BYTES:
+            warn(f"{rel} is over {CONFIG_MAX_BYTES // (1024 * 1024)} MB: not config, left out of the snapshot")
+            continue
+        out.append(Path(rel))
+    return sorted(out)
+
+
+def service_config_files(service: str) -> list[Path]:
+    return [p for p in config_files() if p.parts[:2] == ("services", service)]
+
+
+def host_config_files() -> list[Path]:
+    return [p for p in config_files() if p.parts[:1] != ("services",)]
+
+
+def _write_tar(entries: list[tuple[str, bytes]], dest: Path) -> bool:
+    """Tar (name in the archive, contents) pairs into dest, mode 600. Written as <dest>.part, read back and
+    checked, then renamed, like the volume archives: a file under its real name is always complete."""
+    part = dest.with_name(f"{dest.name}.part")
+    try:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh, tarfile.open(fileobj=fh, mode="w:gz") as tar:
+            for name, data in entries:
+                member = tarfile.TarInfo(name)
+                member.size, member.mode, member.mtime = len(data), 0o600, int(time.time())
+                tar.addfile(member, io.BytesIO(data))
+        with tarfile.open(part) as tar:
+            names = sorted(m.name for m in tar.getmembers())
+        if names != sorted(name for name, _ in entries):
+            raise tarfile.TarError(f"archive holds {names}")
+        part.rename(dest)
+        return True
+    except (OSError, tarfile.TarError) as exc:
+        part.unlink(missing_ok=True)
+        error(f"  failed to write {dest.name}: {exc}")
+        return False
+
+
+def write_config_archive(files: list[Path], dest_dir: Path, archive_name: str,
+                         carried: dict[str, bytes] | None = None) -> bool:
+    """Tar config files (relative to CONFIG_ROOT, kept as their archive names) into dest_dir/archive_name, plus
+    carried: copies of files that are gone now, taken from an earlier snapshot (carried_config)."""
+    entries = [(str(p), (CONFIG_ROOT / p).read_bytes()) for p in files] + sorted((carried or {}).items())
+    return _write_tar(entries, dest_dir / archive_name)
+
+
+def archive_members(archive: Path) -> dict[str, bytes]:
+    """Name -> contents of each plain file in a tar.gz."""
+    with tarfile.open(archive) as tar:
+        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+
+
+def carried_config(service: str, present: list[Path]) -> dict[str, bytes]:
+    """Config files the newest snapshot that has config held and that are gone now, with that snapshot's
+    contents. A snapshot taken while a .env was missing would otherwise hold no copy, become the newest, and make
+    plain 'restore' skip the .env, and retention would prune every snapshot that still had it (Firefly, live,
+    2026-12-10). So each snapshot carries the last copy forward, with a warning, until the file is back."""
+    have = {str(p) for p in present}
+    for snap in reversed(list_snapshots(service)):
+        archive = next(snap.glob("config_*.tar.gz"), None)
+        if archive is None:
+            continue  # from before config archives: look further back
+        try:
+            gone = {n: d for n, d in archive_members(archive).items() if n not in have}
+        except (OSError, tarfile.TarError) as exc:
+            warn(f"  couldn't read {archive} to carry missing config forward: {exc}")
+            return {}
+        for name in sorted(gone):
+            warn(f"  {name} is missing: keeping the copy from snapshot {snap.name} in this one")
+        if gone:
+            warn(f"  (put it back with: restore {service}; if you removed it on purpose, it is carried along until"
+                 " no snapshot has it)")
+        return gone
+    return {}
+
+
+def _contents_digest(pairs: list[tuple[str, bytes]]) -> str:
+    h = hashlib.sha256()
+    for name, data in sorted(pairs):
+        h.update(f"{name}\0{hashlib.sha256(data).hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
+def _snapshot_digest(snap: Path) -> str | None:
+    pairs: list[tuple[str, bytes]] = []
+    try:
+        for archive in sorted(snap.glob("*.tar.gz")):
+            pairs.extend(archive_members(archive).items())
+    except (OSError, tarfile.TarError):
+        return None  # unreadable: never "unchanged", so a fresh snapshot is written
+    return _contents_digest(pairs)
+
+
+def backup_host_config() -> bool:
+    """Snapshot the config no service owns (root .env, ...) into <BACKUP_ROOT>/_host/<ts>/. Writes nothing when it
+    matches the newest snapshot, so routine backups don't push older, different copies out of BACKUP_RETENTION.
+    False when the archive failed."""
+    files = host_config_files()
+    if not files:
+        return True
+
+    pairs = [(str(p), (CONFIG_ROOT / p).read_bytes()) for p in files]
+    snaps = list_snapshots(HOST_SNAPSHOT)
+    if snaps and _snapshot_digest(snaps[-1]) == _contents_digest(pairs):
+        info(f"Host config unchanged since {BACKUP_ROOT / HOST_SNAPSHOT / snaps[-1].name}/: no new snapshot")
+        return True
+
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    snap_dir = BACKUP_ROOT / HOST_SNAPSHOT / ts
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap_dir.chmod(0o700)
+    info(f"Backing up host config -> {snap_dir}/")
+    if write_config_archive(files, snap_dir, f"config_{ts}.tar.gz"):
+        success(f"  {', '.join(str(p) for p in files)}")
+    else:
+        aside = snap_dir.with_name(f"failed-{ts}")
+        snap_dir.rename(aside)
+        error(f"  host config snapshot incomplete: kept as {aside}/, no older one pruned")
+        return False
+    prune_snapshots(HOST_SNAPSHOT)
+    return True
+
+
+def restore_config_archive(archive: Path, overwrite: bool) -> bool:
+    """Write a config archive's files back under CONFIG_ROOT. A missing file is written; one that matches is left
+    alone; one that differs is kept (with a note) unless overwrite, which replaces it and keeps the old copy as
+    <name>.pre-restore-<ts>. An archive with anything but plain files inside the repo is refused whole."""
+    root = CONFIG_ROOT.resolve()
+    _CONFIG_RESULTS.clear()  # the files it writes change what the config check would say
+    try:
+        with tarfile.open(archive) as tar:
+            items: list[tuple[str, Path, bytes]] = []
+            for m in tar.getmembers():
+                target = (root / m.name).resolve()
+                if not m.isfile() or Path(m.name).is_absolute() or root not in target.parents:
+                    error(f"  {archive.name}: refusing {m.name!r} (not a plain file inside the repo): nothing restored from it")
+                    return False
+                items.append((m.name, target, tar.extractfile(m).read()))
+    except (OSError, tarfile.TarError) as exc:
+        error(f"  couldn't read {archive}: {exc}")
+        return False
+
+    stamp: str | None = None
+    kept: list[str] = []
+    for name, target, data in items:
+        if target.is_file() and target.read_bytes() == data:
+            continue
+        if target.exists():
+            if not overwrite:
+                kept.append(name)
+                continue
+            stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+            old = target.with_name(f"{target.name}.pre-restore-{stamp}")
+            shutil.copy2(target, old)
+            old.chmod(0o600)
+            info(f"  {name}: current copy kept as {old.name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(f"{target.name}.restore-part")
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        part.replace(target)
+        success(f"  restored {name}")
+    if kept:
+        warn(f"  kept the current {', '.join(kept)}: differs from the snapshot's copy")
+        warn("  (to take the snapshot's copy, run the restore again with --with-config; the current one is kept as <name>.pre-restore-<ts>)")
+    return True
+
+
+def do_restore_host_config(snapshot: str | None, overwrite: bool, from_dir: str | None = None) -> int:
+    """`restore-host-config [--from <folder>] [--snapshot <ts>] [--with-config]`: put the root .env (and other
+    non-service config) back from <BACKUP_ROOT>/_host/. The root .env is what says where BACKUP_ROOT is, so
+    when it is the file that was lost, --from names the folder the snapshots are in (or its _host/ itself)."""
+    if from_dir:
+        base = Path(from_dir).expanduser()
+        host_dir = base / HOST_SNAPSHOT if (base / HOST_SNAPSHOT).is_dir() else base
+        if host_dir.name != HOST_SNAPSHOT or not host_dir.is_dir():
+            error(f"No {HOST_SNAPSHOT}/ folder in {base} (give the folder that holds your snapshots, e.g. <BACKUP_ROOT>)")
+            return 1
+    elif BACKUP_ROOT is None:
+        error("BACKUP_ROOT is not set (root .env missing?), so the host config snapshots can't be found")
+        error("  name the folder your snapshots are in: uv run homeserver.py restore-host-config --from <folder>")
+        return 1
+    else:
+        host_dir = BACKUP_ROOT / HOST_SNAPSHOT
+    if snapshot:
+        snap = host_dir / snapshot
+        if not snap.is_dir():
+            error(f"Host config snapshot '{snapshot}' not found in {host_dir}/")
+            return 1
+    else:
+        snaps = snapshot_dirs(host_dir)
+        if not snaps:
+            error(f"No host config snapshot in {host_dir}/ (any 'backup' run writes one)")
+            return 1
+        snap = snaps[-1]
+    info(f"Restoring host config from {snap}/...")
+    config = next(snap.glob("config_*.tar.gz"), None)  # at most one per snapshot
+    if config and not restore_config_archive(config, overwrite=overwrite):
+        return 1
+    return 0
 
 
 # ── Actions ──────────────────────────────────────────────────────────
@@ -2032,6 +2714,581 @@ def fstab_mountpoints() -> list[str]:
     return sorted(set(mps), key=len, reverse=True)
 
 
+def fstab_mount_of(path: Path, mountpoints: list[str]) -> str | None:
+    """The /etc/fstab mount point (not /) that holds path, from the fstab alone, so it works while unmounted."""
+    real = os.path.realpath(path)
+    return next((m for m in mountpoints if real == m or real.startswith(m + "/")), None)
+
+
+def host_mounts() -> tuple[list[str], list[str]]:
+    """(data, media): the fstab mount points the stack's folders live on, for docker/host-boot-safety.sh
+    (Docker waits for them at boot, a timer alerts when one drops). data = the repo, DATA_DIR and BACKUP_ROOT;
+    media = MEDIA_DIR and every configured service's path settings (a custom UPLOAD_LOCATION, ...) not already in data.
+    Both empty on a single-disk machine."""
+    mps = fstab_mountpoints()
+    data = {m for p in (BASE_DIR, DATA_DIR, BACKUP_ROOT) if (m := fstab_mount_of(p, mps))}
+    configured = sorted(d.name for d in SERVICES_DIR.iterdir() if (d / ".env").is_file())  # set up on this machine
+    paths = [MEDIA_DIR] + [p for svc in configured for k in managed_path_keys(svc) if (p := service_path(svc, k))]
+    media = {m for p in paths if (m := fstab_mount_of(p, mps))} - data
+    return sorted(data), sorted(media)
+
+
+def do_paths(argv: list[str]) -> int:
+    """'paths': where the data goes. 'paths --mounts data|media': the fstab mount points, space-separated.
+    Exits 1 while any of DATA_DIR/MEDIA_DIR/BACKUP_ROOT is unset (make host-setup must not skip the drives)."""
+    if missing_paths():
+        for key in PATH_KEYS:
+            print(f"{key:<12} {globals()[key] or 'not set'}")
+        return 0 if paths_ready() else 1
+    if "--mounts" in argv:
+        which = argv[argv.index("--mounts") + 1] if argv.index("--mounts") + 1 < len(argv) else ""
+        if which not in ("data", "media"):
+            error("usage: homeserver.py paths [--mounts data|media]")
+            return 1
+        data, media = host_mounts()
+        print(" ".join(data if which == "data" else media))
+        return 0
+    data, media = host_mounts()
+    print(f"DATA_DIR     {DATA_DIR}")
+    print(f"MEDIA_DIR    {MEDIA_DIR}")
+    print(f"BACKUP_ROOT  {BACKUP_ROOT}")
+    print(f"data drives  {' '.join(data) or '- (same disk as the system)'}")
+    print(f"media drives {' '.join(media) or '-'}")
+    return 0
+
+
+# ── Config check: every .env against its .env.example, before anything starts ──
+#
+# .env.example is the schema (chosen over pydantic-settings: homeserver.py stays stdlib so a bare machine can run
+# it, and a second copy of 136 services' keys would drift from the examples). Checks that need no rule: the .env
+# exists, it has every key its example has, no value is still placeholder text, every ${VAR} a compose file needs
+# is set, and the shared database/cache the service logs in to is ready too. A "# @check ..." comment line in the
+# comments directly above a key adds rules for that key, e.g. "# @check required len=32". Values are never printed.
+
+
+class Check(StrEnum):
+    REQUIRED = "required"  # must not be empty
+    LEN = "len"  # len=N: exactly N characters
+    MIN_LEN = "min-len"  # min-len=N: at least N characters
+    INT = "int"  # a whole number
+    PORT = "port"  # 1-65535
+    BOOL = "bool"  # true/false, yes/no, on/off, 1/0 (any case)
+    URL = "url"  # scheme://host...
+    EMAIL = "email"  # name@host.tld
+    HEX = "hex"  # 0-9 a-f only
+    IP = "ip"  # an IPv4 or IPv6 address
+    ONE_OF = "one-of"  # one-of=a,b,c
+    PATTERN = "pattern"  # pattern=REGEX the whole value must match (no spaces: write \s)
+    PATH_EXISTS = "path-exists"  # a file or folder on the host (relative paths: from the service folder)
+
+
+CHECKS_WITH_ARG = frozenset({Check.LEN, Check.MIN_LEN, Check.ONE_OF, Check.PATTERN})
+_CHECK_LINE = re.compile(r"^\s*#\s*@check\b(.*)$")
+_ASK_LINE = re.compile(r"^\s*#\s*@ask\b\s*(.*)$")
+_ENV_KEY_LINE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+# Text the examples use in place of a secret: a service started with it runs with a guessable password.
+PLACEHOLDER_TEXT = re.compile(r"your[_@-]|change[_-]?me|please[_-]change|replace[_-]?me", re.IGNORECASE)
+# The examples' domains and addresses: a setup needs the user's real ones (DOMAIN=localhost on a local machine).
+EXAMPLE_TEXT = re.compile(r"yourdomain|example\.(?:com|org|net)\b", re.IGNORECASE)
+# Set by compose_env for every service; the shell value wins over the service's .env in Compose's interpolation.
+INJECTED_KEYS = frozenset({"DOMAIN", "DATA_DIR", "MEDIA_DIR", "HOMESERVER_SUBNET", "BROWSER_NET"})
+_BOOL_WORDS = frozenset({"true", "false", "yes", "no", "on", "off", "1", "0"})
+_CONFIG_RESULTS: dict[str, bool] = {}  # service -> ready, so one run reports each service once
+_ROOT_CONFIG = "(root .env)"  # its key in _CONFIG_RESULTS
+
+
+@dataclass(frozen=True)
+class EnvKey:
+    """One key of a .env.example: its example value and its @check rules."""
+
+    example: str
+    rules: tuple[tuple[Check, str], ...]
+    # "# @ask <question>": only the user can give this value (a tunnel token, a LAN address); setup asks for it.
+    # "# @ask later <how>": it exists only once the app runs (a token made in its UI); never asked, listed after.
+    ask: str | None = None
+
+    @property
+    def required(self) -> bool:
+        return any(check is Check.REQUIRED for check, _ in self.rules)
+
+    @property
+    def ask_later(self) -> bool:
+        return self.ask is not None and self.ask.split(" ", 1)[0] == "later"
+
+
+def parse_check_rules(text: str) -> list[tuple[Check, str]]:
+    """'required len=32' -> [(REQUIRED, ''), (LEN, '32')]. ValueError on an unknown rule or a bad argument."""
+    rules: list[tuple[Check, str]] = []
+    for word in text.split():
+        name, sep, arg = word.partition("=")
+        if name not in Check:
+            raise ValueError(f"unknown rule {name!r} (known: {', '.join(Check)})")
+        check = Check(name)
+        if check in CHECKS_WITH_ARG and not (sep and arg):
+            raise ValueError(f"{check} needs a value: {check}=...")
+        if check not in CHECKS_WITH_ARG and sep:
+            raise ValueError(f"{check} takes no value")
+        if check in (Check.LEN, Check.MIN_LEN) and not arg.isdigit():
+            raise ValueError(f"{check}= needs a number")
+        if check is Check.PATTERN:
+            try:
+                re.compile(arg)
+            except re.error as exc:
+                raise ValueError(f"pattern= is not a valid regular expression: {exc}") from None
+        rules.append((check, arg))
+    return rules
+
+
+def env_schema(example: Path) -> dict[str, EnvKey]:
+    """The keys of a .env.example, each with its example value and the @check rules in the comment lines directly
+    above it (a blank line ends a comment block). ValueError naming the file and line on a bad @check line."""
+    schema: dict[str, EnvKey] = {}
+    pending: list[tuple[Check, str]] = []
+    ask: str | None = None
+    for n, line in enumerate(example.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+        if m := _ASK_LINE.match(line):
+            ask = m.group(1).strip()
+            continue
+        if m := _CHECK_LINE.match(line):
+            try:
+                pending.extend(parse_check_rules(m.group(1)))
+            except ValueError as exc:
+                raise ValueError(f"{example}:{n}: {exc}") from None
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        if m := _ENV_KEY_LINE.match(line):
+            schema[m.group(1)] = EnvKey(example=env_value(m.group(2)), rules=tuple(pending), ask=ask)
+        pending = []
+        ask = None
+    return schema
+
+
+def rule_problem(check: Check, arg: str, value: str, service: str | None) -> str | None:
+    """What is wrong with a non-empty value under one rule, without showing the value; None when it passes."""
+    match check:
+        case Check.REQUIRED:
+            return None
+        case Check.LEN if len(value) != int(arg):
+            return f"is {len(value)} characters, needs exactly {arg}"
+        case Check.MIN_LEN if len(value) < int(arg):
+            return f"is {len(value)} characters, needs at least {arg}"
+        case Check.INT if not re.fullmatch(r"-?\d+", value):
+            return "is not a whole number"
+        case Check.PORT if not (value.isdigit() and 1 <= int(value) <= 65535):
+            return "is not a port number (1-65535)"
+        case Check.BOOL if value.lower() not in _BOOL_WORDS:
+            return "is not true or false"
+        case Check.URL if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#]+\S*", value):
+            return "is not a URL (scheme://host...)"
+        case Check.EMAIL if not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", value):
+            return "is not an email address"
+        case Check.HEX if not re.fullmatch(r"[0-9A-Fa-f]+", value):
+            return "is not hexadecimal (0-9, a-f)"
+        case Check.IP:
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                return "is not an IP address"
+        case Check.ONE_OF if value not in arg.split(","):
+            return f"is not one of: {', '.join(arg.split(','))}"
+        case Check.PATTERN if not re.fullmatch(arg, value):
+            return f"does not have the expected form ({arg})"
+        case Check.PATH_EXISTS:
+            p = _env_path(service, value) if service else Path(os.path.expanduser(value))
+            if not p.exists():
+                return "names a path that does not exist"
+    return None
+
+
+def env_file_problems(env_path: Path, example: Path, service: str | None,
+                      required: frozenset[str] = frozenset()) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for a .env against its .env.example. `required` adds keys that must not be empty (the
+    shared database/cache login). Messages name keys, never values."""
+    try:
+        schema = env_schema(example)
+    except ValueError as exc:
+        return [f"bad @check line in {exc}"], []
+    values = load_env_file(env_path)
+    errors: list[str] = []
+    warnings: list[str] = []
+    # DATA_ROOT and the other path settings that follow DATA_DIR/MEDIA_DIR: unset or empty means the automatic
+    # <DATA_DIR>/... place (service_path), so only a value that is set is checked.
+    auto_paths = set(managed_path_keys(service)) if service else set()
+    missing = [k for k in schema if k not in values and not (service and k in INJECTED_KEYS) and k not in auto_paths]
+    if missing:
+        errors.append(f"missing {', '.join(missing)}: in .env.example but not in .env (copy them over and set them)")
+    for key, value in values.items():
+        if service and key in INJECTED_KEYS:
+            continue  # compose_env sets it from the root .env, which wins over this file (root .env is checked)
+        spec = schema.get(key, EnvKey(example="", rules=()))
+        if not value:
+            if key in auto_paths:
+                continue
+            if spec.required or key in required:
+                errors.append(f"{key} is empty: it must be set")
+            elif spec.example:
+                warnings.append(f"{key} is empty (the example has a value)")
+            continue
+        if PLACEHOLDER_TEXT.search(value):
+            errors.append(f"{key} is still the example's placeholder text: set a real value")
+            continue
+        if EXAMPLE_TEXT.search(value):
+            errors.append(f"{key} still has the example's domain or address (yourdomain / example.com): set your own")
+            continue
+        errors.extend(f"{key} {p}" for check, arg in spec.rules if (p := rule_problem(check, arg, value, service)))
+    return errors, warnings
+
+
+# ── Settings writer: a .env from its .env.example, secrets generated ──
+#
+# What each value becomes, read from the example (no second list to drift): a placeholder ("your_strong_password",
+# "changeme") or an empty required value is generated to fit its @check rules; the example's domains and addresses
+# (yourdomain.com, admin@example.com) take the root .env's DOMAIN; DOMAIN and the other injected keys come from the
+# root .env; an @ask key gets the user's answer or stays empty; everything else keeps the example's value. An
+# existing .env is never overwritten: only keys missing from it are added. Values are never printed.
+
+_ALNUM = string.ascii_letters + string.digits
+_EXAMPLE_DOMAIN = re.compile(r"yourdomain\.com|example\.(?:com|org|net)\b", re.IGNORECASE)
+
+
+def _random_text(n: int, alphabet: str = _ALNUM) -> str:
+    return "".join(secrets.choice(alphabet) for _ in range(n))
+
+
+def _jwt(secret: str, role: str) -> str:
+    """An HS256 token signed with `secret` (Supabase's anon and service_role keys), valid until 2030."""
+    def b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps({"role": role, "iss": "supabase", "iat": 1765000000, "exp": 1893456000}).encode())
+    sig = b64(hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest())
+    return f"{head}.{body}.{sig}"
+
+
+def _docker_gid() -> str:
+    """The group id of the Docker socket, for keys like DOCKER_SOCKET_GID; empty when there is no socket here."""
+    try:
+        return str(os.stat(DOCKER_SOCKET).st_gid)
+    except OSError:
+        return ""
+
+
+def generated_value(key: str, spec: EnvKey, values: dict[str, str]) -> str:
+    """A strong value that passes the key's @check rules. `values` holds the file's other values so far: a value
+    built from another (a JWT from JWT_SECRET, a database URL from DB_PASSWORD) uses it, generating it if needed."""
+    rules = dict(spec.rules)
+    if pattern := rules.get(Check.PATTERN):
+        if pattern.startswith("base64:"):
+            return "base64:" + base64.b64encode(secrets.token_bytes(32)).decode()
+        if pattern.startswith("[A-Za-z0-9_-]{43}="):
+            return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+        if pattern.startswith("[A-Za-z0-9+/]{43}="):
+            return base64.b64encode(secrets.token_bytes(32)).decode()
+        if pattern.startswith("eyJ"):
+            return _jwt(values.setdefault("JWT_SECRET", _random_text(48)), "service_role" if "SERVICE" in key else "anon")
+        if pattern.startswith("tk_"):
+            return "tk_" + _random_text(29, string.ascii_lowercase + string.digits)
+        if pattern.startswith("postgres"):
+            user, db = values.get("DB_USERNAME", "immich"), values.get("DB_DATABASE_NAME", "immich")
+            return f"postgresql://{user}:{values.setdefault('DB_PASSWORD', _random_text(48))}@immich-database:5432/{db}"
+        if pattern.startswith("[^:]+:"):
+            return "admin:" + _random_text(24)
+        if pattern.startswith("[A-Za-z0-9_-]{8,}"):
+            return secrets.token_hex(8)
+    if Check.EMAIL in rules:
+        return f"admin@{_mail_domain(values.get('DOMAIN', DOMAIN))}"
+    if Check.INT in rules:
+        return _docker_gid() if "GID" in key else "1"
+    if Check.URL in rules:
+        return "http://localhost"
+    if Check.LEN in rules:
+        n = int(rules[Check.LEN])
+        return secrets.token_hex(n)[:n] if Check.HEX in rules else _random_text(n)
+    if Check.HEX in rules:
+        return secrets.token_hex(max(int(rules.get(Check.MIN_LEN, 32)), 32) // 2)
+    return _random_text(max(int(rules.get(Check.MIN_LEN, 32)), 32))
+
+
+def _mail_domain(domain: str) -> str:
+    """A domain an email address check accepts: DOMAIN, or homeserver.lan for a dotless one (localhost)."""
+    return domain if "." in domain else "homeserver.lan"
+
+
+def _with_domain(text: str, domain: str) -> str:
+    """The example's domains replaced: an address after '@' gets a mail-safe domain, a hostname gets DOMAIN."""
+    def swap(m: re.Match[str]) -> str:
+        return _mail_domain(domain) if m.start() and text[m.start() - 1] == "@" else domain
+    return _EXAMPLE_DOMAIN.sub(swap, text)
+
+
+def _derived_last(item: tuple[str, EnvKey]) -> bool:
+    """Values built from other values (Supabase's JWTs, Immich's DB_URL) are made after those."""
+    pattern = dict(item[1].rules).get(Check.PATTERN, "")
+    return pattern.startswith(("eyJ", "postgres"))
+
+
+@dataclass
+class EnvReport:
+    """What writing one .env did: keys, never values."""
+
+    service: str
+    created: bool = False
+    added: list[str] = field(default_factory=list[str])  # keys written (all of them for a new file)
+    generated: list[str] = field(default_factory=list[str])
+    to_fill: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])  # (key, how) left empty
+
+
+def draft_env(service: str, example: Path, existing: dict[str, str] | None, root_env: dict[str, str],
+              answers: dict[str, str] | None = None, overrides: dict[str, str] | None = None) -> tuple[str, EnvReport]:
+    """The text to write for a service's .env, and a report. existing None = a new file, laid out like the example
+    (its comments kept). Otherwise only the missing keys, to append. `answers` holds @ask values, `overrides`
+    values a setup choice sets (applied to keys being written only)."""
+    answers, overrides = answers or {}, overrides or {}
+    schema = env_schema(example)
+    report = EnvReport(service=service, created=existing is None)
+    have = dict(existing or {})
+    domain = root_env.get("DOMAIN", "").strip() or DOMAIN
+    values: dict[str, str] = {**have, "DOMAIN": have.get("DOMAIN", domain)}
+    todo = [k for k in schema if k not in have]
+    raw_lines = {m.group(1): m.group(2) for line in example.read_text(encoding="utf-8").splitlines()
+                 if (m := _ENV_KEY_LINE.match(line))}
+    out: dict[str, str] = {}  # key -> raw text after '='
+    for key, spec in sorted(((k, schema[k]) for k in todo), key=_derived_last):
+        raw = raw_lines.get(key, "")
+        if key in overrides:
+            val = overrides[key]
+        elif key in INJECTED_KEYS and root_env.get(key, "").strip():
+            val = root_env[key].strip()
+        elif spec.ask is not None:
+            val = answers.get(key, "")
+            if not val:
+                report.to_fill.append((key, spec.ask))
+        elif PLACEHOLDER_TEXT.search(spec.example) or (spec.required and not spec.example):
+            val = generated_value(key, spec, values)
+            if val:
+                report.generated.append(key)
+            else:
+                report.to_fill.append((key, "could not be worked out here: set it by hand"))
+        elif EXAMPLE_TEXT.search(raw):
+            out[key] = _with_domain(raw.strip(), domain)
+            values[key] = env_value(out[key])
+            continue
+        else:
+            out[key] = raw.strip()
+            values[key] = spec.example
+            continue
+        values[key] = val
+        out[key] = f'"{val}"' if re.search(r"[\s#'\"]", val) else val
+    report.added = [k for k in schema if k in out]
+    if existing is None:
+        lines = []
+        for line in example.read_text(encoding="utf-8").splitlines():
+            m = _ENV_KEY_LINE.match(line)
+            lines.append(f"{m.group(1)}={out[m.group(1)]}" if m and m.group(1) in out else line)
+        return "\n".join(lines) + "\n", report
+    if not out:
+        return "", report
+    stamp = time.strftime("%Y-%m-%d")
+    added = [f"\n# Added by 'homeserver.py env' on {stamp}: new in .env.example (see it for what each one does)"]
+    added += [f"{k}={out[k]}" for k in report.added]
+    return "\n".join(added) + "\n", report
+
+
+def write_service_env(service: str, answers: dict[str, str] | None = None,
+                      overrides: dict[str, str] | None = None) -> EnvReport | None:
+    """Create services/<service>/.env from its example, or add the keys it is missing. Never changes a value that
+    is there; the file is private to the user (600). None when the service has no .env.example."""
+    d = SERVICES_DIR / service
+    example, env_path = d / ".env.example", d / ".env"
+    if not example.is_file():
+        return None
+    existing = load_env_file(env_path) if env_path.is_file() else None
+    text, report = draft_env(service, example, existing, load_env_file(BASE_DIR / ".env"), answers, overrides)
+    if existing is None:
+        fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    elif text:
+        with env_path.open("a", encoding="utf-8") as fh:
+            fh.write(text)
+    os.chmod(env_path, 0o600)
+    return report
+
+
+def report_env(report: EnvReport) -> None:
+    rel = f"services/{report.service}/.env"
+    if report.created:
+        made = f", {len(report.generated)} password(s) and key(s) generated" if report.generated else ""
+        success(f"{rel}: written{made}")
+    elif report.added:
+        success(f"{rel}: added {', '.join(report.added)} (new in .env.example), {len(report.generated)} generated")
+    else:
+        info(f"{rel}: already complete, nothing changed")
+    for key, how in report.to_fill:
+        later = how.split(" ", 1)[0] == "later"
+        text = how.split(" ", 1)[1] if later and " " in how else how
+        (info if later else warn)(f"    {key}: {'after the app is up: ' if later else 'set by you: '}{text}")
+
+
+def do_env(targets: list[str]) -> int:
+    """`env <service ...>`: write each service's .env (secrets generated) or add what it is missing, then check it.
+    Exit 1 if any is still not ready (a value only you can give is missing)."""
+    unknown = [t for t in targets if not (SERVICES_DIR / t).is_dir()]
+    if unknown or not targets:
+        error(f"no such service: {', '.join(unknown)}" if unknown else "usage: homeserver.py env <service ...>")
+        return 1
+    bad = False
+    for service in targets:
+        report = write_service_env(service)
+        if report is None:
+            info(f"{service}: no .env.example, nothing to set")
+            continue
+        report_env(report)
+        errors, _ = service_config_problems(service, HOMESERVER_ENV_DEFAULT, repair=False)
+        if errors:
+            bad = True
+            report_config(service, errors, [])
+    return 1 if bad else 0
+
+
+_COMPOSE_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def compose_unset_vars(service: str, env: str) -> list[str]:
+    """${VAR}s the service's compose files need that nothing sets. Compose itself only warns and puts in an
+    empty string, so the container starts with a blank password, port or path. ${VAR:-default} has a fallback;
+    ${VAR:?message} must be non-empty. Full-line comments and $$ (a literal $) are skipped."""
+    defined = {**load_env_file(SERVICES_DIR / service / ".env"), **compose_env(service)}
+    problems: dict[str, str] = {}
+    for f in compose_files(service, env):
+        if not f.is_file():
+            continue
+        text = "\n".join(line for line in f.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+        for m in _COMPOSE_VAR.finditer(text.replace("$$", "")):
+            name, op, msg = m.group(1) or m.group(4), m.group(2) or "", m.group(3) or ""
+            val = defined.get(name)
+            if op in (":-", "-", ":+", "+"):
+                continue
+            if op == ":?" and not val:
+                problems[name] = f"{f.name} needs {name}" + (f": {msg}" if msg else " to be set")
+            elif op == "?" and val is None:
+                problems[name] = f"{f.name} needs {name}" + (f": {msg}" if msg else " to be set")
+            elif not op and val is None:
+                problems[name] = f"{f.name} uses ${{{name}}}, but no .env sets it (Compose would put in an empty value)"
+    return [problems[k] for k in sorted(problems)]
+
+
+def shared_dependencies(service: str) -> tuple[list[str], frozenset[str]]:
+    """The shared database/cache services this one logs in to, and the keys of its .env that hold that login."""
+    entry = _SERVICES_BY_SLUG.get(service, {})
+    deps: list[str] = []
+    keys: set[str] = set()
+    if (spec := entry.get("shared_db")) and not shared_db_external(service):
+        deps.append(SHARED_DB_SERVICES[spec["engine"]])
+        keys |= {spec[k] for k in ("db", "user", "password") if not spec[k].startswith("=")}
+    if (spec := entry.get("shared_cache")) and not shared_cache_external(service):
+        deps.append(SHARED_CACHE_SERVICE)
+        keys |= {spec[k] for k in ("user", "password", "prefix") if not spec[k].startswith("=")}
+    return deps, frozenset(keys)
+
+
+def restore_missing_env(service: str) -> None:
+    """A service's .env is gone but a snapshot holds it: put it back (missing files only, nothing replaced), the
+    same way 'up' brings back lost data."""
+    rel = f"services/{service}/.env"
+    for snap in reversed(list_snapshots(service)):
+        archive = next(snap.glob("config_*.tar.gz"), None)
+        if archive is None:
+            continue
+        try:
+            held = rel in archive_members(archive)
+        except (OSError, tarfile.TarError):
+            return
+        if held:
+            info(f"{service}: {rel} is missing, snapshot {snap.name} has it: putting it back...")
+            restore_config_archive(archive, overwrite=False)
+        return
+
+
+def service_config_problems(service: str, env: str, repair: bool = True) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for one service's own config: its .env and its compose files' variables. repair puts a
+    missing .env back from a snapshot first; check-config passes False, as it changes nothing."""
+    d = SERVICES_DIR / service
+    example, env_path = d / ".env.example", d / ".env"
+    if repair and example.is_file() and not env_path.is_file() and BACKUP_ROOT:
+        restore_missing_env(service)
+    if example.is_file() and not env_path.is_file():
+        return [f"services/{service}/.env is missing: create it with 'make env s={service}' and fill it in,"
+                f" or bring it back from a snapshot with 'restore {service}'"], []
+    _, login_keys = shared_dependencies(service)
+    errors, warnings = env_file_problems(env_path, example, service, login_keys) if example.is_file() else ([], [])
+    errors += compose_unset_vars(service, env)
+    return errors, warnings
+
+
+def root_config_problems() -> tuple[list[str], list[str]]:
+    """(errors, warnings) for the root .env against the root .env.example."""
+    example = BASE_DIR / ".env.example"
+    if not example.is_file():
+        return [], []
+    return env_file_problems(BASE_DIR / ".env", example, None)
+
+
+def config_ready(service: str, env: str, repair: bool = True) -> bool:
+    """Whether a service's config lets it start: the root .env, its own .env and compose variables, and the
+    shared database/cache it logs in to. Prints what is wrong (once per run per service); values never shown."""
+    if service in _CONFIG_RESULTS:
+        return _CONFIG_RESULTS[service]
+    # First: putting a missing .env back from a snapshot clears _CONFIG_RESULTS (restore_config_archive).
+    errors, warnings = service_config_problems(service, env, repair)
+    _CONFIG_RESULTS[service] = True  # a dependency cycle can't recurse forever
+    if _ROOT_CONFIG not in _CONFIG_RESULTS:
+        root_errors, root_warnings = root_config_problems()
+        report_config("root .env", root_errors, root_warnings)
+        _CONFIG_RESULTS[_ROOT_CONFIG] = not root_errors
+    deps, _ = shared_dependencies(service)
+    errors += [f"uses {dep}, whose config is not ready (above)" for dep in deps if not config_ready(dep, env, repair)]
+    if not _CONFIG_RESULTS[_ROOT_CONFIG]:
+        errors.append("the root .env is not ready (above)")
+    report_config(service, errors, warnings)
+    _CONFIG_RESULTS[service] = not errors
+    return not errors
+
+
+def report_config(name: str, errors: list[str], warnings: list[str]) -> None:
+    for w in warnings:
+        warn(f"{name}: {w}")
+    if errors:
+        error(f"{name}: config not ready:")
+        for e in errors:
+            error(f"    {e}")
+
+
+def do_check_config(targets: list[str], env: str) -> int:
+    """`check-config [service ...]`: run the start-up config check without starting anything. With no service
+    named, every service that has a .env (the ones set up on this machine). Exit 1 if any is not ready."""
+    names = targets or sorted(p.parent.name for p in SERVICES_DIR.glob("*/.env"))
+    unknown = [n for n in names if not (SERVICES_DIR / n).is_dir()]
+    if unknown:
+        error(f"no such service: {', '.join(unknown)}")
+        return 1
+    root_errors, root_warnings = root_config_problems()  # also on a fresh install with no service .env yet
+    report_config("root .env", root_errors, root_warnings)
+    _CONFIG_RESULTS[_ROOT_CONFIG] = not root_errors
+    bad = [n for n in names if not config_ready(n, env, repair=False)]
+    if root_errors:
+        bad.append("root .env")
+    for n in names:
+        if n not in bad:
+            success(f"{n}: config ready")
+    if not root_errors:
+        success("root .env: config ready")
+    if not targets:
+        info("checked the root .env and every service with a .env; name one to check a service that has none yet")
+    return 1 if bad else 0
+
+
 def check_data_mounts(service: str) -> bool:
     """Refuse to start a service whose host data paths sit on an fstab mount
     that isn't mounted, or is mounted read-only. Both data drives here are
@@ -2045,15 +3302,15 @@ def check_data_mounts(service: str) -> bool:
     if not mountpoints:
         return True
     svc_dir = SERVICES_DIR / service
-    paths = [SERVICE_DATA_ROOT / service]
+    paths = [data_root_for(service)] + [p for k in managed_path_keys(service) if (p := service_path(service, k))]
     for key, val in load_env_file(svc_dir / ".env").items():
-        if key != "DATA_ROOT" and val.startswith(("/", "./", "../")):
-            paths.append(svc_dir / val)
+        if key != "DATA_ROOT" and val.startswith(("/", "./", "../", "~")):
+            paths.append(service_path(service, key) or _env_path(service, val))
 
     problems = set()
     for p in paths:
         real = os.path.realpath(p)
-        mp = next((m for m in mountpoints if real == m or real.startswith(m + "/")), None)
+        mp = fstab_mount_of(p, mountpoints)
         if mp is None:
             continue
         if not os.path.ismount(mp):
@@ -2078,10 +3335,8 @@ def restore_lost_state(service: str) -> None:
     if not snaps:
         return
     latest = snaps[-1]
-    ts_suffix = re.compile(r"_\d{8}-\d{6}$")
-    for f in sorted(latest.glob("*.tar.gz")):
-        base = ts_suffix.sub("", f.name[: -len(".tar.gz")])
-        if base == "service_data" or BACKEND.volume_exists(base):
+    for base, f in volume_archives(latest):
+        if BACKEND.volume_exists(base):
             continue
         info(f"{service}: volume {base} is missing but snapshot {latest.name} holds it — restoring it before starting (pass --fresh to start blank instead)...")
         BACKEND.volume_create(base)
@@ -2093,10 +3348,16 @@ def restore_lost_state(service: str) -> None:
         restore_shared_db(service, latest)
 
 
-def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None = None, fresh: bool = False) -> bool:
+def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None = None, fresh: bool = False,
+          check_config: bool = True) -> bool:
+    """Start a service. check_config=False only to restart a service that was running a moment ago with the same
+    config (backup's restart), so a config problem never leaves it stopped."""
     d = SERVICES_DIR / service
     if not d.is_dir():
         error(f"Service '{service}' not found")
+        return False
+    if check_config and not config_ready(service, env):
+        error(f"Not starting {service}: fix its config first (check again without starting: make check-config s={service})")
         return False
 
     if not check_data_mounts(service):
@@ -2111,7 +3372,7 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
         return False
 
     if not fresh:
-        service_data_dir = SERVICE_DATA_ROOT / service
+        service_data_dir = data_root_for(service)
         # Cheap dir check first — only pay for the docker-volume-ls call when
         # the dir is already missing ('and' short-circuits), so a routine up
         # on an already-live service skips the subprocess call entirely.
@@ -2132,7 +3393,7 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
         else:
             restore_lost_state(service)
 
-    if not provision_shared_db(service):
+    if not provision_shared_db(service) or not provision_shared_cache(service):
         return False
 
     stop_proxy_conflict(service, env)
@@ -2145,6 +3406,22 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
 
     files = compose_files(service, env)
     cenv = compose_env(service)
+
+    # Create DATA_ROOT as the host user before compose does. Docker creates a
+    # missing bind-mount source as root — on a fresh clone that made
+    # service_data/ and service_data/data/ root-owned, and the next down/reset
+    # then died with PermissionError creating service_data/backup/. Only for
+    # services that actually mount DATA_ROOT: an empty dir would otherwise
+    # look like live data to the auto-restore check above on the next up.
+    texts = [f.read_text() for f in files if f.is_file()]
+    if any("DATA_ROOT" in t for t in texts):
+        data_root_for(service).mkdir(parents=True, exist_ok=True)
+    # The other path settings (MEDIA_ROOT, CACHE_ROOT, ...) the same way, for the same reason.
+    for key in managed_path_keys(service):
+        if key != "DATA_ROOT" and any("${" + key in t for t in texts) and (p := service_path(service, key)):
+            p.mkdir(parents=True, exist_ok=True)
+    for folder in mounted_subfolders(service, texts):
+        folder.mkdir(parents=True, exist_ok=True)
 
     if profile:
         info(f"Starting {service} ({env}) --profile {profile}...")
@@ -2248,14 +3525,18 @@ def do_down(service: str, env: str, profile: str | None, no_backup: bool = False
         info(f"Stopping {service} --profile {profile}...")
     else:
         info(f"Stopping {service}...")
-    BACKEND.compose_down(files, cenv, profile)
+    if not BACKEND.compose_down(files, cenv, profile):
+        # It used to report "stopped" anyway, so restore went on to overwrite the volumes of a still-running
+        # database.
+        error(f"{service}: docker compose down failed — it may still be running; no snapshot taken")
+        return False
 
     success(f"{service} stopped")
 
     if no_backup:
         pass
     elif was_running or force_snapshot:
-        backup_service(service)
+        return backup_service(service)  # stopped either way; False = the snapshot failed
     else:
         info(f"  {service} was already stopped — its last snapshot is still current, not taking another")
 
@@ -2337,14 +3618,18 @@ def do_backup(service: str, env: str, profile: str | None) -> bool:
     if not shared_db_ready(service, env, provision=False):
         return False
 
-    do_down(service, env, profile, no_backup=False, force_snapshot=True)
-    if was_running:
-        do_up(service, env, profile)
+    ok = do_down(service, env, profile, no_backup=False, force_snapshot=True)
+    # A service the backup stopped and couldn't start again is a failure too: the nightly timer alerts on it.
+    if was_running and not do_up(service, env, profile, check_config=False):
+        error(f"  {service} was snapshotted but did not start again")
+        ok = False
 
-    return True
+    return ok
 
 
-def do_restore(service: str, env: str, profile: str | None, snapshot: str | None = None) -> bool:
+def do_restore(service: str, env: str, profile: str | None, snapshot: str | None = None, with_config: bool = False) -> bool:
+    """Put a snapshot back. Config files (.env, ...) are written only where missing, unless with_config:
+    then a file that differs is replaced and kept as <name>.pre-restore-<ts>."""
     d = SERVICES_DIR / service
     if not d.is_dir():
         error(f"Service '{service}' not found")
@@ -2365,38 +3650,45 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
     # Back up whatever's there right now before overwriting it — do_down
     # does this automatically as part of stopping.
     was_running = service in get_running_services()
-    if was_running:
-        do_down(service, env, profile, no_backup=False)
+    # A running service is started again afterwards, and the restore keeps an existing .env as it is (unless
+    # with_config), so its config is checked before anything is stopped. A stopped service is never started here:
+    # getting its data back must not wait on its config.
+    if was_running and (d / ".env").is_file() and not with_config and not config_ready(service, env):
+        error(f"Not restoring {service}: it is running and couldn't start again afterwards. Fix its config first,"
+              " stop it first, or take the snapshot's copy with --with-config")
+        return False
+    if was_running and not do_down(service, env, profile, no_backup=False):
+        error(f"  the safety snapshot of {service} failed: nothing restored, starting it again as it was")
+        error(f"  (to restore anyway: 'down {service} --no-backup', then 'restore {service}')")
+        do_up(service, env, profile, check_config=False)
+        return False
 
     info(f"Restoring {service} from snapshot {backup_dir.name}...")
     ok = True
-    # Archive names end in _<YYYYMMDD-HHMMSS> (the moment they were taken).
-    # Strip that from the file name itself, not "_<folder name>": a snapshot
-    # folder renamed to keep it out of pruning (e.g. pre-fresh-install-<ts>)
-    # would otherwise restore into volumes named "<vol>_<ts>".
-    ts_suffix_re = re.compile(r"_\d{8}-\d{6}$")
-    for f in sorted(backup_dir.glob("*.tar.gz")):
-        base = f.name[: -len(".tar.gz")]
-        # Newer snapshots suffix the filename with the timestamp too (e.g.
-        # 'service_data_20260730-071152.tar.gz') — strip it to recover the
-        # plain name. Older snapshots (pre-dating this) have no suffix, so
-        # this is a no-op for them — both forms restore correctly.
-        base = ts_suffix_re.sub("", base)
-        if base == "service_data":
-            service_data_dir = SERVICE_DATA_ROOT / service
-            if BACKEND.untar_into_dir(f, service_data_dir):
-                success(f"  restored service_data for {service}")
-            else:
-                error(f"  failed to restore service_data for {service}")
-                ok = False
+    # The data folder: service_data_<ts>.tar.gz, or service_data.tar.gz in snapshots from before the suffix.
+    data_archive = next((f for f in sorted(backup_dir.glob("service_data*.tar.gz"))
+                         if ARCHIVE_TS_SUFFIX.sub("", f.name[: -len(".tar.gz")]) == "service_data"), None)
+    if data_archive:
+        if BACKEND.untar_into_dir(data_archive, data_root_for(service)):
+            success(f"  restored service_data for {service}")
         else:
-            if not BACKEND.volume_exists(base):
-                BACKEND.volume_create(base)
-            if BACKEND.untar_into_volume(base, f):
-                success(f"  restored volume {base}")
-            else:
-                error(f"  failed to restore volume {base}")
-                ok = False
+            error(f"  failed to restore service_data for {service}")
+            ok = False
+    for base, f in volume_archives(backup_dir):
+        if not BACKEND.volume_exists(base):
+            BACKEND.volume_create(base)
+        if BACKEND.untar_into_volume(base, f):
+            success(f"  restored volume {base}")
+        else:
+            error(f"  failed to restore volume {base}")
+            ok = False
+
+    # At most one per snapshot. Found by glob, not by the folder's name: a renamed folder (reset-backup-<ts>,
+    # pre-upgrade-...) no longer matches the timestamp in the file name. Restored after the safety snapshot, so
+    # with --with-config that snapshot holds the copies about to be replaced.
+    config = next(backup_dir.glob("config_*.tar.gz"), None)
+    if config and not restore_config_archive(config, overwrite=with_config):
+        ok = False
 
     if any(backup_dir.glob(f"{service}_shareddb_*")):
         if shared_db_ready(service, env, provision=False):
@@ -2406,9 +3698,14 @@ def do_restore(service: str, env: str, profile: str | None, snapshot: str | None
             ok = False
 
     # Mirror do_backup: put the service back the way it was found, so
-    # 'restore' never leaves something the caller didn't ask to stop.
-    if was_running:
-        do_up(service, env, profile)
+    # 'restore' never leaves something the caller didn't ask to stop. The config the snapshot brought back
+    # (--with-config, or a .env that was missing) can't be checked before the stop, so a problem in it is
+    # reported and the service starts anyway, as it was running.
+    if was_running and not config_ready(service, env):
+        warn(f"  {service} was running: starting it again despite the config problems above (fix them soon)")
+    if was_running and not do_up(service, env, profile, check_config=False):
+        error(f"  {service} was restored but did not start again")
+        ok = False
 
     return ok
 
@@ -2441,14 +3738,16 @@ def do_reset(service: str, env: str, profile: str | None) -> bool:
         return False
 
     vols = BACKEND.volumes_for_project(service)
-    data_dir = SERVICE_DATA_ROOT / service
+    data_dir = data_root_for(service)
     has_db = bool(c) and shared_db_exists(service)
     before = set(list_snapshots(service))
 
     # 1. Snapshot (do_down stops the service and snapshots it, whether or
     #    not it was running — stopped containers still hold volumes).
     info(f"Resetting {service}: snapshotting first...")
-    do_down(service, env, profile or "*", no_backup=False, force_snapshot=True)
+    if not do_down(service, env, profile or "*", no_backup=False, force_snapshot=True):
+        error(f"  snapshot of {service} failed — nothing deleted")
+        return False
 
     # 2. Verify the snapshot holds everything about to be deleted. Pruning
     #    can't remove it: it's the newest.
@@ -2466,14 +3765,14 @@ def do_reset(service: str, env: str, profile: str | None) -> bool:
         if missing:
             error(f"  snapshot {new[-1].name} is missing {', '.join(missing)} — nothing deleted")
             return False
-        success(f"  snapshot verified: service_data/backup/{service}/{new[-1].name}/")
+        success(f"  snapshot verified: {new[-1]}/")
         # Keep it out of regular retention: it's the only copy of the data
         # about to be wiped, and later downs/backups would otherwise push it
         # out. Renamed, not copied — same data, no extra disk.
         kept = new[-1].with_name(f"reset-backup-{new[-1].name}")
         new[-1].rename(kept)
         prune_reset_backups(service)
-        success(f"  kept as service_data/backup/{service}/{kept.name}/ (never pruned by BACKUP_RETENTION; newest {RESET_BACKUP_RETENTION} reset backups kept)")
+        success(f"  kept as {kept}/ (never pruned by BACKUP_RETENTION; newest {RESET_BACKUP_RETENTION} reset backups kept)")
     else:
         kept = None
 
@@ -2487,13 +3786,15 @@ def do_reset(service: str, env: str, profile: str | None) -> bool:
             ok = False
     if data_dir.is_dir():
         if BACKEND.remove_dir(data_dir):
-            success(f"  removed service_data/data/{service}/")
+            success(f"  removed {data_dir}/")
         else:
-            error(f"  couldn't remove service_data/data/{service}/")
+            error(f"  couldn't remove {data_dir}/")
             ok = False
     if has_db and drop_shared_db(service):
         success(f"  dropped {service}'s database and login on {c['container']}")
     elif has_db:
+        ok = False
+    if not drop_shared_cache(service):
         ok = False
     if not ok:
         error(f"  {service} was only partly wiped — not starting it; 'restore {service}' brings the snapshot back")
@@ -2527,7 +3828,7 @@ def do_dump(service: str, env: str, profile: str | None) -> bool:
         # No roles file: the app's role is recreated from its .env by
         # provision_shared_db, and a --roles-only dump of a shared server
         # would carry every other app's role and password with it.
-        return dump_shared_db(service, dump_dir, ts) is not None
+        return dump_shared_db(service, dump_dir, ts)
 
     db_container = f"{service}-db"
     if BACKEND.container_status(db_container) != "running":
@@ -2558,7 +3859,7 @@ def do_dump(service: str, env: str, profile: str | None) -> bool:
         error(f"  pg_dump failed: {err}")
         return False
 
-    dump_file.write_bytes(data)
+    write_private(dump_file, data)
     success(f"  dumped {len(data):,} bytes")
 
     # Roles are cluster-wide, not captured by the per-database dump above —
@@ -2570,7 +3871,7 @@ def do_dump(service: str, env: str, profile: str | None) -> bool:
     roles_ok, roles_data, roles_err = BACKEND.db_pg_dumpall_roles(db_container, user)
     if roles_ok:
         roles_file = dump_dir / f"{service}_roles_{ts}.sql"
-        roles_file.write_bytes(roles_data)
+        write_private(roles_file, roles_data)
         success(f"  dumped roles ({len(roles_data):,} bytes)")
     else:
         warn(f"  pg_dumpall --roles-only failed (continuing without it): {roles_err}")
@@ -2666,7 +3967,11 @@ def do_migrate(service: str, env: str, profile: str | None, image_override: str 
     info(f"Migrating {service}-db: {old_full} -> {new_full} (volume {old_vol} -> {new_vol})")
 
     was_running = service in get_running_services()
-    do_down(service, env, profile, no_backup=False)
+    if not do_down(service, env, profile, no_backup=False):
+        error(f"  the snapshot of {service} failed: not migrating")
+        if was_running:
+            do_up(service, env, profile, check_config=False)
+        return False
 
     # Two targeted, anchored substitutions rather than a blanket rename of
     # every occurrence of old_vol — avoids accidentally touching another
@@ -2822,7 +4127,7 @@ def _compact_docker_vhdx(vhdx: Path) -> None:
 # itself so unpushed commits survive too. Regenerable things are left out.
 
 ARCHIVE_SKIP_IGNORED = ("service_data", ".venv/", "__pycache__/", ".pytest_cache/", ".ruff_cache/", "node_modules/")
-ARCHIVE_EXCLUDES = ["service_data/cache", "*/__pycache__"]
+ARCHIVE_EXCLUDES = ["service_data/cache", "service_data/media", "*/__pycache__"]
 
 
 def archive_ignored_paths() -> list[str]:
@@ -2873,13 +4178,12 @@ def archive_meta(meta_dir: Path, running: list[str]) -> None:
         "  git clone <staging>/meta/homeserver.bundle homeserver\n"
         "  git -C homeserver checkout <branch from MANIFEST.txt>\n"
         "  cp -a <staging>/homeserver/. homeserver/   ('/.', not '/*': .env is a dotfile)\n"
-        "  sudo mv <staging>/service_data <data drive>/service_data\n"
-        "  ln -s <data drive>/service_data homeserver/service_data\n"
+        "  sudo mv <staging>/service_data <DATA_DIR>   (empty DATA_DIR = homeserver/service_data)\n"
+        "  backup/ present? It is BACKUP_ROOT from .env: move it back there\n"
         "  edit homeserver/.env for this machine (RUNTIME, DOCKER_SOCKET), then:\n"
         "  uv run homeserver.py prod restore all -y   (volumes and databases from snapshots)\n"
         "  uv run homeserver.py prod up all\n"
-        "Not included: media under /mnt/media (Immich photos, Nextcloud user files,\n"
-        "Jellyfin library), service_data/cache, .venv — all regenerable or separate.\n"
+        "Not included: media (MEDIA_DIR: Immich photos, Jellyfin library), service_data/cache, .venv — all regenerable or separate.\n"
     )
 
 
@@ -2923,8 +4227,12 @@ def do_archive(dest: str) -> int:
         warn("  their live service_data/data may be mid-write; snapshots are always consistent.")
         warn("  For a fully consistent archive: 'down all' (or 'backup <service>') first.")
 
-    data_real = (BASE_DIR / "service_data").resolve()
-    needed = tree_size(data_real) - tree_size(data_real / "cache")
+    data_real = DATA_DIR.resolve()
+    # A BACKUP_ROOT moved out of service_data/ (root .env) is packed as its
+    # own top-level 'backup/' part, so the archive still holds the snapshots.
+    backup_real = BACKUP_ROOT.resolve()
+    backup_outside = backup_real.is_dir() and not backup_real.is_relative_to(data_real)
+    needed = tree_size(data_real) - tree_size(data_real / "cache") - tree_size(data_real / "media") + (tree_size(backup_real) if backup_outside else 0)
     free = shutil.disk_usage(dest_dir).free
     if free < needed:
         error(f"Not enough space in {dest_dir}: need up to {needed / 1e9:.1f} GB, {free / 1e9:.1f} GB free")
@@ -2938,9 +4246,15 @@ def do_archive(dest: str) -> int:
         archive_meta(meta, running)
         header(f"Archiving to {out}")
         info(f"{len(ignored)} git-ignored path(s) from the repo, service_data (minus cache), meta (README, MANIFEST, git bundle)...")
+        mounts = {BASE_DIR: "homeserver", data_real: "service_data", meta: "meta"}
+        members = [f"homeserver/{p}" for p in ignored] + ["service_data", "meta"]
+        if backup_outside:
+            mounts[backup_real] = "backup"
+            members.append("backup")
+            info(f"  + snapshots from BACKUP_ROOT {backup_real} (as backup/)")
         ok, err = BACKEND.archive_paths(
-            {BASE_DIR: "homeserver", data_real: "service_data", meta: "meta"},
-            [f"homeserver/{p}" for p in ignored] + ["service_data", "meta"],
+            mounts,
+            members,
             ARCHIVE_EXCLUDES,
             out,
         )
@@ -3177,8 +4491,10 @@ def show_help() -> None:
     print("                                                                     --update force-recreates existing (not running) containers")
     print("    python homeserver.py gc [--yes]                                 reclaim Docker disk space")
     print("    python homeserver.py orphaned-volumes [service|all] [--yes]     list/remove volumes not in current compose.yml")
+    print("    python homeserver.py list up | list down                        list only running / only stopped services")
     print("    python homeserver.py status (or ps)                             list every service + every group (tier by tier, marking which are running)")
     print("    python homeserver.py fix-network [--yes]                        recreate any running container detached from the 'homeserver' network")
+    print("    python homeserver.py restore-host-config [--from <dir>] [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
     print()
     print(f"  {BOLD}Environments:{RESET}")
     print("    dev    ports on all interfaces (direct access)")
@@ -3247,6 +4563,7 @@ def show_help() -> None:
     print("    python homeserver.py dev snapshots mealie            list available snapshots for a service")
     print("    python homeserver.py dev restore mealie              restore the latest snapshot")
     print("    python homeserver.py dev restore mealie --snapshot 20260710-160628")
+    print("    python homeserver.py dev restore firefly --with-config    also replace a changed .env (old one kept as .env.pre-restore-<ts>)")
     print("                                                         restore a specific snapshot")
     print("    python homeserver.py dev dump forgejo                logical pg_dump -> service_data/db_dump/forgejo/<ts>/")
     print("    python homeserver.py dev migrate forgejo             migrate forgejo-db to postgres-alpine using the latest dump")
@@ -3335,13 +4652,27 @@ def confirm_expansion(services: list[str], assume_yes: bool) -> bool:
     return True
 
 
+# Services whose action failed in this run; main() exits 1 when there are any, so scripts and the
+# nightly backup timer (which alerts on a non-zero exit) see it.
+RUN_FAILED: list[str] = []
+
+
 def run_list(action_fn, services: list[str], env: str, profile: str | None, label: str, **kwargs) -> None:
+    # Everything that ends in a start checks every listed service's config first, and starts none if any fails.
+    if action_fn in (do_up, do_restart, do_update, do_reset, do_migrate):
+        not_ready = [s for s in services if not config_ready(s, env)]
+        if not_ready:
+            error(f"Config not ready for {', '.join(not_ready)}: nothing was started or changed")
+            error(f"  fix those .env files (see each .env.example), then check with: make check-config s=\"{' '.join(not_ready)}\"")
+            RUN_FAILED.extend(not_ready)
+            return
     failed: list[str] = []
     for service in services:
         ok = action_fn(service, env, profile, **kwargs)
         if not ok:
             error(f"{service} FAILED")
             failed.append(service)
+            RUN_FAILED.append(service)
         else:
             if action_fn is do_up:
                 success(f"{service} started")
@@ -3372,9 +4703,752 @@ def run_list(action_fn, services: list[str], env: str, profile: str | None, labe
     print(f"{BOLD}{'━' * 40}{RESET}\n")
 
 
+# ── Your stack: setup, plan, why, start, stop, add, remove ──────────
+#
+# stack.toml (git-ignored, saved with the root .env in every host snapshot) holds the setup answers; the apps are
+# worked out from them with setup.json's goals and services.json's needs / comes_with / uses (stack.py). up/down
+# stay for trying one app without changing the stack. The base (the min tier, plus wg-easy while WG_TUNNEL is on,
+# minus cloudflared when the server isn't reached through the domain) is under everything and never stopped here.
+
+STACK_FILE = BASE_DIR / "stack.toml"
+SETUP_FILE = BASE_DIR / "setup.json"
+APP_FACTS = stacklib.facts_from_services(_SERVICES_DATA["services"])
+HELD_MAP = "first-run.map"  # in nginx-plain's DATA_ROOT/held/, read by its template's $first_run_held map
+
+
+def load_catalog() -> stacklib.Catalog:
+    return stacklib.catalog_from_dict(json.loads(SETUP_FILE.read_text(encoding="utf-8")))
+
+
+def saved_stack() -> stacklib.Stack | None:
+    """stack.toml, or None when setup hasn't been run. StackError on a broken file."""
+    return stacklib.load_stack(STACK_FILE) if STACK_FILE.is_file() else None
+
+
+def save_stack(stk: stacklib.Stack) -> None:
+    STACK_FILE.write_text(stacklib.dump_stack(stk), encoding="utf-8")
+
+
+def stack_base(stk: stacklib.Stack | None) -> list[str]:
+    base = list(SERVICES_MIN)
+    if stk is not None and stacklib.Reach.DOMAIN not in stk.reach and "cloudflared" in base:
+        base.remove("cloudflared")
+    if WG_TUNNEL and not NO_WG_START and (SERVICES_DIR / "wg-easy").is_dir():  # --no-wg: leave it as it is
+        base.append("wg-easy")
+    return base
+
+
+def stack_plan(stk: stacklib.Stack, catalog: stacklib.Catalog) -> stacklib.Plan:
+    return stacklib.resolve(stacklib.stack_apps(stk, catalog), APP_FACTS, base=stack_base(stk), skip=stk.remove)
+
+
+def _entry(slug: str) -> dict:
+    return _SERVICES_BY_SLUG.get(slug) or {}
+
+
+def _ram_mib() -> int | None:
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+_LIMIT_MEMORY = re.compile(r"^\s+limits:\s*\n\s+memory:\s*[\"']?(?:\$\{\w+:-)?(\d+(?:\.\d+)?[kKmMgG]?)", re.MULTILINE)
+
+
+def _limit_mib(service: str) -> int:
+    """The sum of the memory limits in a service's compose.yml, every container (works before its .env exists)."""
+    path = SERVICES_DIR / service / base_file(service)
+    if not path.is_file():
+        return 0
+    return sum(memory_mib(m) or 0 for m in _LIMIT_MEMORY.findall(path.read_text(encoding="utf-8")))
+
+
+def _gb(mib: float) -> str:
+    return f"{mib / 1024:.1f} GB"
+
+
+def _wrap(label: str, items: list[str], width: int = 100) -> None:
+    line, pad = f"  {label:<11}", " " * 13
+    for item in items:
+        if len(line) + len(item) + 1 > width and line.strip() != label:
+            print(line)
+            line = pad
+        line += item + " "
+    print(line.rstrip())
+
+
+def show_plan(apps: list[str], stk: stacklib.Stack | None, env: str, title: str,
+              catalog: stacklib.Catalog | None = None) -> stacklib.Plan:
+    """Print what starting `apps` means: what comes along and why, what won't work, settings, memory, first runs."""
+    base = stack_base(stk)
+    plan = stacklib.resolve(apps, APP_FACTS, base=base, skip=stk.remove if stk else ())
+    running = set(get_running_services())
+    header(title)
+    _wrap("base", [f"{b}{'' if b in running else ' (stopped)'}" for b in base])
+    _wrap("apps", [a for a in plan.order if plan.reason[a] == "chosen"])
+    by_owner: dict[str, list[str]] = {}
+    for a in plan.added():
+        by_owner.setdefault(plan.reason[a], []).append(a)
+    for why, extra in by_owner.items():
+        _wrap("+ support" if why.startswith("comes") else "+ needed", [f"{' '.join(extra)} ({why})"])
+    shared: dict[str, list[str]] = {}
+    for a in plan.order:
+        for dep in shared_dependencies(a)[0]:
+            shared.setdefault(dep, []).append(a)
+    if shared:
+        _wrap("+ shared", [f"{dep} ({', '.join(users)})" for dep, users in shared.items()])
+    for app, miss in plan.missing_uses.items():
+        what = "email goes nowhere" if miss == ("mailpit",) else "alerts go nowhere" if miss == ("ntfy",) else "parts won't work"
+        warn(f"  {app} uses {', '.join(miss)}, which is not in the plan: its {what} (add it, or set your own)")
+    for app, pairs in plan.suggestions.items():
+        for other, together in pairs:
+            print(f"  {'goes well':<11}{app} + {other}: {together}")
+    # Settings: files to write and values only the user can give.
+    to_write, to_give, later = [], [], []
+    for svc in [*base, *plan.order, *shared]:
+        example = SERVICES_DIR / svc / ".env.example"
+        if not example.is_file():
+            continue
+        have = load_env_file(SERVICES_DIR / svc / ".env")
+        if not (SERVICES_DIR / svc / ".env").is_file():
+            to_write.append(svc)
+        for key, spec in env_schema(example).items():
+            if spec.ask is not None and not have.get(key):
+                (later if spec.ask_later else to_give).append(f"{svc} {key}")
+    if to_write:
+        _wrap("settings", [f"{len(to_write)} .env file(s) to write, passwords generated:", *to_write])
+    if to_give:
+        _wrap("from you", to_give)
+    if later:
+        _wrap("later", [f"{len(later)} value(s) made in the apps once they run:", *later])
+    # Memory: measured idle use where the docs have it, the compose limits (worst case), this machine's RAM.
+    counted = [a for a in [*plan.order, *shared] if a not in running]
+    idle = sum(_entry(a).get("idle_mb", 0) for a in counted)
+    unmeasured = [a for a in counted if "idle_mb" not in _entry(a)]
+    limits = sum(_limit_mib(a) for a in counted)
+    ram = _ram_mib()
+    note = f" (not yet measured: {', '.join(unmeasured)})" if unmeasured else ""
+    print(f"  {'memory':<11}to start: idle ~{_gb(idle)}{note} · limits {_gb(limits)}" + (f" · RAM {_gb(ram)}" if ram else ""))
+    if ram and idle > ram * 0.8:
+        warn("  measured idle use alone is over 80% of this machine's RAM: pick fewer apps or lighter choices")
+    for a in plan.order:
+        if _entry(a).get("first_run"):
+            print(f"  {'first run':<11}{a}: its hostname stays private until you make its admin account")
+    return plan
+
+
+def _ask(question: str, default: str = "") -> str:
+    try:
+        reply = input(f"{BOLD}{question}{RESET}" + (f" [{default}]" if default else "") + ": ").strip()
+    except EOFError:
+        reply = ""
+    return reply or default
+
+
+def _yes(question: str, default: bool, assume_yes: bool) -> bool:
+    if assume_yes:
+        return True
+    if not sys.stdin.isatty():
+        return default
+    reply = _ask(question + (" [Y/n]" if default else " [y/N]")).lower()
+    return default if not reply else reply in ("y", "yes")
+
+
+def ask_values(services: list[str]) -> dict[str, dict[str, str]]:
+    """Ask for the @ask values (not the 'later' ones) these services' .env files don't have yet. Typed without
+    echo, never printed. Enter skips one; the config check then says what is still missing."""
+    import getpass
+    answers: dict[str, dict[str, str]] = {}
+    if not sys.stdin.isatty():
+        return answers
+    for svc in services:
+        example = SERVICES_DIR / svc / ".env.example"
+        if not example.is_file():
+            continue
+        have = load_env_file(SERVICES_DIR / svc / ".env")
+        for key, spec in env_schema(example).items():
+            if spec.ask is None or spec.ask_later or have.get(key):
+                continue
+            secret = any(w in key for w in ("TOKEN", "KEY", "SECRET", "PASSWORD"))
+            prompt = f"{svc} {key}: {spec.ask}" + (" (typing is hidden)" if secret else "") + ": "
+            try:
+                val = (getpass.getpass(prompt) if secret else input(prompt)).strip()
+            except EOFError:
+                val = ""
+            if val:
+                answers.setdefault(svc, {})[key] = val
+    return answers
+
+
+def write_stack_envs(services: list[str], answers: dict[str, dict[str, str]],
+                     overrides: dict[str, dict[str, str]]) -> None:
+    for svc in services:
+        report = write_service_env(svc, answers.get(svc), overrides.get(svc))
+        if report is not None and (report.created or report.added or report.to_fill):
+            report_env(report)
+
+
+# ── First-run guard ──
+
+
+def first_run_done(service: str) -> bool | None:
+    """Whether the app's admin account exists, from its own signal (services.json "first_run"). None when the app
+    can't be asked (not running, no local port in this env)."""
+    import urllib.error
+    import urllib.request
+    spec = _entry(service).get("first_run")
+    if not spec:
+        return True
+    url = f"http://127.0.0.1:{spec['port']}{spec['path']}"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:  # noqa: S310 - fixed local URL
+            status, body = resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        status, body = exc.code, b""
+    except (urllib.error.URLError, OSError):
+        return None
+    if "done_status" in spec:
+        return status == spec["done_status"]
+    try:
+        return json.loads(body).get(spec["done_false"]) is False
+    except (ValueError, AttributeError):
+        return None
+
+
+def _held_file() -> Path:
+    return data_root_for("nginx-plain") / "held" / HELD_MAP
+
+
+def held_hosts() -> set[str]:
+    path = _held_file()
+    if not path.is_file():
+        return set()
+    return {line.split()[0] for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")}
+
+
+def set_held(service: str, hold: bool) -> None:
+    """Hold or open one app's hostname in nginx-plain, then reload it (nothing else is touched)."""
+    host = f"{service}.{DOMAIN}"
+    hosts = held_hosts()
+    if (host in hosts) == hold:
+        return
+    hosts = hosts | {host} if hold else hosts - {host}
+    path = _held_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# Written by homeserver.py: hostnames held until their admin account exists"]
+    path.write_text("\n".join([*lines, *(f"{h} 1;" for h in sorted(hosts))]) + "\n")
+    if BACKEND.container_status("nginx-plain") == "running":
+        ok, _, err = BACKEND.db_exec("nginx-plain", ["nginx", "-s", "reload"])
+        if not ok:
+            warn(f"nginx-plain did not reload: {err.strip()[:200]}")
+    (warn if hold else success)(f"{host}: {'held private until its admin account exists' if hold else 'open (admin account exists)'}")
+
+
+def guard_first_runs(services: list[str], env: str) -> None:
+    """After a start: open each held app whose admin exists, and say how to finish the others."""
+    for svc in services:
+        if not _entry(svc).get("first_run"):
+            continue
+        done = first_run_done(svc)
+        if done:
+            set_held(svc, hold=False)
+            continue
+        set_held(svc, hold=True)
+        port = _entry(svc)["first_run"]["port"]
+        info(f"  {svc}: make its admin account at http://127.0.0.1:{port} (from another computer:"
+             f" ssh -L {port}:127.0.0.1:{port} <this server>), then run 'homeserver.py start' to open {svc}.{DOMAIN}")
+        if done is None and env != "prod":
+            info(f"  ({svc} has no local port in {env}: the check needs prod)")
+
+
+def hold_new_first_runs(services: list[str]) -> None:
+    """Before a start: hold every first-run app that isn't running yet, so it is never open without an admin."""
+    running = set(get_running_services())
+    for svc in services:
+        if _entry(svc).get("first_run") and svc not in running and not first_run_done(svc):
+            set_held(svc, hold=True)
+
+
+def run_after_start(service: str) -> bool:
+    """Run the app's own wiring script (services.json "after_start"), which connects it to its support (Nextcloud:
+    its ONLYOFFICE, Whiteboard and antivirus apps). Without a terminal it changes nothing else (no prompts)."""
+    script = BASE_DIR / _entry(service)["after_start"]
+    info(f"{service}: connecting it to its support ({script.relative_to(BASE_DIR)})...")
+    proc = subprocess.run([sys.executable, str(script)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if proc.returncode == 0:
+        success(f"{service}: connected to {', '.join(APP_FACTS[service].comes_with) or 'its support'}")
+        return True
+    last = ((proc.stdout + proc.stderr).strip().splitlines() or ["no output"])[-1]
+    warn(f"{service}: could not connect it yet ({last}); run it by hand once {service} is set up:"
+         f" uv run {script.relative_to(BASE_DIR)}")
+    return False
+
+
+def start_services(services: list[str], env: str, label: str, removed: list[str] | None = None) -> int:
+    """Start what isn't running, connect apps to their support, open first-run hostnames whose admin exists.
+    `removed`: support the user took out; its app's side stays switched off after the wiring script."""
+    running = set(get_running_services())
+    todo = [s for s in services if s not in running]
+    if todo:
+        hold_new_first_runs(todo)
+        run_list(do_up, todo, env, None, label)
+    else:
+        success("everything is already running")
+    up = set(get_running_services())
+    for svc in services:  # an app whose own containers or support just started gets (re)connected to its support
+        if _entry(svc).get("after_start") and svc in up and ({svc, *APP_FACTS[svc].comes_with} & set(todo)):
+            run_after_start(svc)
+            for gone in set(removed or ()) & set(APP_FACTS[svc].comes_with):
+                if cmd := _entry(svc).get("unhook", {}).get(gone):
+                    ok, _, err = BACKEND.db_exec(svc, cmd)
+                    (info if ok else warn)(f"{svc}: kept {gone}'s side off (taken out of your stack)" if ok
+                                           else f"{svc}: could not switch off {gone}'s side: {err.strip()[:200]}")
+    guard_first_runs(services, env)
+    return 1 if RUN_FAILED else 0
+
+
+# ── The commands ──
+
+
+def _parse_flags(argv: list[str]) -> tuple[list[str], str, bool, dict[str, bool]]:
+    """(names, env, assume_yes, flags) from a command line; flags: --no-backup, --with-dependents, --no-wg (as for
+    up: don't start wg-easy first)."""
+    global NO_WG_START
+    env, names, flags = HOMESERVER_ENV_DEFAULT, [], {"--no-backup": False, "--with-dependents": False, "--no-wg": False}
+    assume_yes, i = False, 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--env" and i + 1 < len(argv):
+            env, i = argv[i + 1], i + 1
+        elif a in ("--yes", "-y"):
+            assume_yes = True
+        elif a in flags:
+            flags[a] = True
+        elif a.startswith("-"):
+            raise stacklib.StackError(f"unknown option {a}")
+        else:
+            names.append(a)
+        i += 1
+    if env not in ("dev", "prod"):
+        raise stacklib.StackError("--env needs dev or prod")
+    if flags["--no-wg"]:
+        NO_WG_START = True
+    return names, env, assume_yes, flags
+
+
+def _need_stack() -> stacklib.Stack:
+    stk = saved_stack()
+    if stk is None:
+        raise stacklib.StackError("no stack.toml yet: run 'uv run homeserver.py setup' first")
+    return stk
+
+
+def do_plan(argv: list[str]) -> int:
+    """`plan [quick start | app ...]`: what would start and why, without starting anything. No name: your stack."""
+    names, env, _, _ = _parse_flags(argv)
+    catalog, stk = load_catalog(), saved_stack()
+    if not names:
+        stk = _need_stack()
+        show_plan(stacklib.stack_apps(stk, catalog), stk, env, "Your stack (stack.toml)")
+        return 0
+    profiles = {p.id: p for p in catalog.profiles}
+    if len(names) == 1 and names[0] in profiles:
+        p = profiles[names[0]]
+        reach = stk.reach if stk else [stacklib.Reach.DOMAIN if (SERVICES_DIR / "cloudflared" / ".env").is_file() else stacklib.Reach.HOME]
+        trial = stacklib.Stack(users=p.users, goals=list(p.goals), choices={k: list(v) for k, v in p.choices.items()}, reach=reach)
+        show_plan(stacklib.stack_apps(trial, catalog), trial, env, f"Quick start '{p.label}' · {p.users} user(s)")
+        return 0
+    show_plan(names, stk, env, f"Starting {' '.join(names)}")
+    return 0
+
+
+def do_why(argv: list[str]) -> int:
+    """`why <app>`: why it runs (or would): in your stack, the base, needed by or support of another app."""
+    names, _, _, _ = _parse_flags(argv)
+    if len(names) != 1:
+        raise stacklib.StackError("usage: homeserver.py why <app>")
+    app = names[0]
+    if app not in APP_FACTS:
+        raise stacklib.StackError(f"no app called {app!r}")
+    stk, running = saved_stack(), set(get_running_services())
+    state = "running" if app in running else "stopped"
+    if app in stack_base(stk):
+        print(f"{app} ({state}): part of the base, under every app; start/stop/remove never stop it")
+        return 0
+    if stk is not None:
+        plan = stack_plan(stk, load_catalog())
+        if app in plan.order:
+            why = plan.reason[app]
+            if why == "chosen":
+                goal = next((g.label for g in load_catalog().goals if g.id in stk.goals
+                             and app in g.apps(stk.choices.get(g.id), strict=False)), None)
+                why = f"in your stack ({'goal: ' + goal if goal else 'added by you'})"
+            print(f"{app} ({state}): {why}")
+        elif app in stk.remove:
+            print(f"{app} ({state}): taken out of your stack by you ('add {app}' puts it back)")
+        else:
+            print(f"{app} ({state}): not in your stack")
+    else:
+        print(f"{app} ({state}): no stack.toml yet (run setup)")
+    users = stacklib.needed_by(app, APP_FACTS, running)
+    if users:
+        print(f"  running apps that need it or have it as support: {', '.join(users)}")
+    if replaces := _entry(app).get("replaces"):
+        print(f"  instead of: {replaces}")
+    f = APP_FACTS[app]
+    for label, items in (("needs", f.needs), ("comes with", f.comes_with), ("uses", f.uses)):
+        if items:
+            print(f"  {label}: {', '.join(items)}")
+    for other, together in f.pairs_with:
+        print(f"  goes well with {other}: {together}")
+    deps = shared_dependencies(app)[0]
+    if deps:
+        print(f"  shared server(s), started with it: {', '.join(deps)}")
+    return 0
+
+
+def do_start(argv: list[str]) -> int:
+    """`start`: start the base and every app in your stack, in order; what is running is left alone."""
+    _, env, _, _ = _parse_flags(argv)
+    stk, catalog = _need_stack(), load_catalog()
+    plan = stack_plan(stk, catalog)
+    services = [*stack_base(stk), *plan.order]
+    write_stack_envs(services, {}, stacklib.stack_env(stk, catalog))
+    return start_services(services, env, "Stack start", stk.remove)
+
+
+def _stop(targets: list[str], env: str, keep: list[str], flags: dict[str, bool], label: str) -> int:
+    running = get_running_services()
+    sp = stacklib.stop_plan(targets, APP_FACTS, running, keep, with_dependents=flags["--with-dependents"])
+    if sp.blocked:
+        for app, users in sp.blocked.items():
+            error(f"{app} is needed by running {', '.join(users)}: stop those first, or add --with-dependents")
+        return 1
+    if not sp.order:
+        success("nothing to stop: none of it is running")
+        return 0
+    run_list(do_down, list(sp.order), env, None, label, no_backup=flags["--no-backup"])
+    release_shared_dbs(env)
+    return 1 if RUN_FAILED else 0
+
+
+def do_stop(argv: list[str]) -> int:
+    """`stop`: stop every app in your stack, each with a snapshot (--no-backup skips them). The base stays up."""
+    _, env, _, flags = _parse_flags(argv)
+    stk = _need_stack()
+    plan = stack_plan(stk, load_catalog())
+    return _stop(list(plan.order), env, stack_base(stk), flags, "Stack stop")
+
+
+def do_add(argv: list[str]) -> int:
+    """`add <app ...>`: put apps in your stack: preview, write their settings, start them with what they need."""
+    names, env, assume_yes, _ = _parse_flags(argv)
+    if not names:
+        raise stacklib.StackError("usage: homeserver.py add <app ...>")
+    stk, catalog = _need_stack(), load_catalog()
+    for n in names:
+        if n not in APP_FACTS or not (SERVICES_DIR / n).is_dir():
+            raise stacklib.StackError(f"no app called {n!r}")
+    plan = show_plan(names, stk, env, f"Adding {' '.join(names)}")
+    if not _yes("Add to your stack and start?", default=True, assume_yes=assume_yes):
+        info("Cancelled: nothing changed")
+        return 0
+    current = stacklib.stack_apps(stk, catalog)
+    for n in names:
+        if n in stk.remove:
+            stk.remove.remove(n)
+        if n not in current and n not in stk.add:
+            stk.add.append(n)
+    save_stack(stk)
+    services = [*stack_base(stk), *plan.order]
+    write_stack_envs(services, ask_values(services), stacklib.stack_env(stk, catalog))
+    return start_services(services, env, f"Add {' '.join(names)}", stk.remove)
+
+
+def do_remove(argv: list[str]) -> int:
+    """`remove <app ...>`: take apps out of your stack and stop them (a snapshot first). Data is kept."""
+    names, env, assume_yes, flags = _parse_flags(argv)
+    if not names:
+        raise stacklib.StackError("usage: homeserver.py remove <app ...>")
+    stk, catalog = _need_stack(), load_catalog()
+    base = stack_base(stk)
+    plan = stack_plan(stk, catalog)
+    for n in names:
+        if n in base:
+            raise stacklib.StackError(f"{n} is part of the base and stays: every app stands on it")
+        owners = [a for a in plan.order if n in APP_FACTS[a].comes_with and a not in names]
+        if owners:
+            hook = {o: _entry(o).get("unhook", {}).get(n) for o in owners}
+            warn(f"{n} is support for {', '.join(owners)}: without it they lose what it gives them")
+            if not _yes(f"Take {n} out anyway?", default=False, assume_yes=assume_yes):
+                info("Cancelled: nothing changed")
+                return 0
+            for owner, cmd in hook.items():
+                if not cmd:
+                    continue
+                if owner in get_running_services():
+                    ok, _, err = BACKEND.db_exec(owner, cmd)
+                    (success if ok else warn)(f"{owner}: {' '.join(cmd[4:]) if ok else 'could not switch off its side: ' + err.strip()[:200]}")
+                else:
+                    info(f"when {owner} runs, switch off its side of it: {RUNTIME} exec {owner} {' '.join(cmd)}")
+    for n in names:
+        if n in stk.add:
+            stk.add.remove(n)
+        elif n not in stk.remove:
+            stk.remove.append(n)
+    keep_plan = stack_plan(stk, catalog)
+    still_needed = {n: needers for n in names if (needers := [a for a in keep_plan.order if n in APP_FACTS[a].needs])}
+    if still_needed:
+        for n, needers in still_needed.items():
+            error(f"{n} is needed by {', '.join(needers)} in your stack: remove those too, or keep it")
+        return 1
+    save_stack(stk)
+    success(f"taken out of your stack: {' '.join(names)} (data kept; 'add' brings it back)")
+    return _stop(names, env, [*base, *keep_plan.order], flags, f"Remove {' '.join(names)}")
+
+
+# ── setup ──
+
+
+def set_root_env(values: dict[str, str]) -> None:
+    """Set keys in the root .env (created from .env.example when missing), in place; other lines are kept."""
+    path = BASE_DIR / ".env"
+    if not path.is_file():
+        shutil.copy(BASE_DIR / ".env.example", path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    left = dict(values)
+    for i, line in enumerate(lines):
+        m = _ENV_KEY_LINE.match(line)
+        if m and m.group(1) in left:
+            lines[i] = f"{m.group(1)}={left.pop(m.group(1))}"
+    lines += [f"{k}={v}" for k, v in left.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
+def _pick_numbers(text: str, count: int) -> list[int]:
+    picks = []
+    for part in re.split(r"[,\s]+", text.strip()):
+        if part.isdigit() and 1 <= int(part) <= count:
+            picks.append(int(part))
+    return picks
+
+
+def _check_folder(key: str, value: str) -> str | None:
+    """A problem with a data folder, or None. Creating a missing one is offered by the caller."""
+    p = Path(os.path.expanduser(value))
+    if not p.is_absolute():
+        return "use a full path (starting with / or ~)"
+    if p.exists() and not os.access(p, os.W_OK):
+        return "is not writable by you"
+    return None
+
+
+def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[stacklib.Stack, dict[str, str]]:
+    """The five questions. Returns the answers and the root .env values to set. Defaults: your earlier answers."""
+    root = load_env_file(BASE_DIR / ".env")
+    print(f"\n{BOLD}Set up your server{RESET}: five questions. Enter keeps the value in [brackets].\n")
+    # 1. Who
+    print(f"{BOLD}1 of 5  Who will use it?{RESET} A quick start ticks goals for you; you can change them at question 4.")
+    for i, p in enumerate(catalog.profiles, 1):
+        print(f"  ({i}) {p.label}")
+    print(f"  ({len(catalog.profiles) + 1}) Start empty" + ("" if stk is None else f"\n  ({len(catalog.profiles) + 2}) Keep my answers"))
+    default = str(len(catalog.profiles) + 2) if stk else "1"
+    pick = _pick_numbers(_ask("Pick one", default), len(catalog.profiles) + 2)
+    choice = pick[0] if pick else int(default)
+    if stk is not None and choice == len(catalog.profiles) + 2:
+        new = stacklib.Stack(users=stk.users, reach=list(stk.reach), goals=list(stk.goals), choices={k: list(v) for k, v in stk.choices.items()},
+                             email=stk.email, add=list(stk.add), remove=list(stk.remove))
+    elif choice <= len(catalog.profiles):
+        p = catalog.profiles[choice - 1]
+        new = stacklib.Stack(users=p.users, goals=list(p.goals), choices={k: list(v) for k, v in p.choices.items()})
+    else:
+        new = stacklib.Stack()
+    while True:
+        users = _ask("How many people will use it?", str(new.users))
+        if users.isdigit() and int(users) >= 1:
+            new.users = int(users)
+            break
+        warn("a whole number, 1 or more")
+    # 2. Reach
+    print(f"\n{BOLD}2 of 5  How will you reach it?{RESET} Pick one or more, e.g. 2,3")
+    reaches = list(stacklib.Reach)
+    labels = {stacklib.Reach.HOME: "At home only", stacklib.Reach.DOMAIN: "From anywhere, through your domain (Cloudflare Tunnel)",
+              stacklib.Reach.VPN: "Privately from anywhere (WireGuard VPN)"}
+    for i, r in enumerate(reaches, 1):
+        print(f"  ({i}) {labels[r]}")
+    default = ",".join(str(reaches.index(r) + 1) for r in new.reach)
+    picked = _pick_numbers(_ask("Pick", default), len(reaches)) or _pick_numbers(default, len(reaches))
+    new.reach = [reaches[i - 1] for i in dict.fromkeys(picked)]
+    root_set: dict[str, str] = {"HOMESERVER_USERS": str(new.users), "WG_TUNNEL": "on" if stacklib.Reach.VPN in new.reach else "off",
+                                "HOMESERVER_ENV": "prod"}
+    current_domain = root.get("DOMAIN", "")
+    if EXAMPLE_TEXT.search(current_domain):
+        current_domain = ""
+    needs_domain = stacklib.Reach.DOMAIN in new.reach
+    while True:
+        domain = _ask("Your domain, e.g. home.example.org" + ("" if needs_domain else " (or localhost)"),
+                      current_domain or ("" if needs_domain else "localhost"))
+        if domain and not EXAMPLE_TEXT.search(domain) and re.fullmatch(r"[A-Za-z0-9.-]+", domain):
+            root_set["DOMAIN"] = domain
+            break
+        warn("a domain name like home.example.org")
+    # 3. Folders
+    print(f"\n{BOLD}3 of 5  Where should data live?{RESET} Nothing is guessed: give each folder.")
+    hints = {"DATA_DIR": "App data (databases, settings), best on an SSD", "MEDIA_DIR": "Photos, films and other big files",
+             "BACKUP_ROOT": "Snapshots, best on another disk"}
+    for key in PATH_KEYS:
+        while True:
+            val = _ask(f"{hints[key]} ({key})", root.get(key, ""))
+            if not val:
+                warn(f"{key} is needed")
+                continue
+            if problem := _check_folder(key, val):
+                warn(f"{val} {problem}")
+                continue
+            p = Path(os.path.expanduser(val))
+            if not p.exists():
+                if not _yes(f"{p} does not exist. Create it?", default=True, assume_yes=False):
+                    continue
+                p.mkdir(parents=True)
+            root_set[key] = val
+            free = shutil.disk_usage(p).free
+            if free < 20 * 2**30:
+                warn(f"only {free / 2**30:.0f} GB free there")
+            break
+    try:
+        if os.stat(os.path.expanduser(root_set["BACKUP_ROOT"])).st_dev == os.stat(os.path.expanduser(root_set["DATA_DIR"])).st_dev:
+            warn("backups are on the same disk as the data: a disk failure takes both")
+    except OSError:
+        pass
+    # 4. Goals
+    print(f"\n{BOLD}4 of 5  What do you want it to do?{RESET} Type numbers to tick or untick, Enter when done.")
+    ticked = list(new.goals)
+    goal_of = {a: i for i, g in enumerate(catalog.goals, 1) for c in g.choices for a in c.apps}  # app -> its goal's number
+    while True:
+        for i, g in enumerate(catalog.goals, 1):
+            mark = "x" if g.id in ticked else " "
+            apps = g.apps(new.choices.get(g.id), strict=False)
+            instead = ", ".join(dict.fromkeys(r for a in apps if (r := _entry(a).get("replaces"))))
+            extra = f"  · instead of {instead}" if instead and len(g.choices) == 1 else ""
+            if g.id in ticked:
+                picks = [c.label.split(" (")[0] for c in g.picked(new.choices.get(g.id), strict=False)] if len(g.choices) > 1 else []
+                extra += f"  [{'; '.join(picks)}]" if picks else ""
+                support = [c for a in apps for c in APP_FACTS[a].comes_with]
+                extra += f"  (comes with {', '.join(support)})" if support else ""
+                chosen = {a for gid in ticked for a in catalog.goal(gid).apps(new.choices.get(gid), strict=False)}
+                pairs = [f"{other} (tick {goal_of[other]})" if other in goal_of else other
+                         for a in apps for other, _ in APP_FACTS[a].pairs_with if other not in chosen]
+                extra += f"  (goes well with {', '.join(dict.fromkeys(pairs))})" if pairs else ""
+            print(f"  {i:>2} [{mark}] {g.label}{extra}")
+        reply = _ask("Toggle (e.g. 3 7), or Enter")
+        if not reply:
+            break
+        for n in _pick_numbers(reply, len(catalog.goals)):
+            gid = catalog.goals[n - 1].id
+            ticked.remove(gid) if gid in ticked else ticked.append(gid)
+    new.goals = [g.id for g in catalog.goals if g.id in ticked]
+    for gid in new.goals:
+        g = catalog.goal(gid)
+        if len(g.choices) < 2:
+            continue
+        print(f"\n  {BOLD}{g.label}: {g.question or 'which one?'}{RESET} Pick one or more: each app does it its own way.")
+        for i, c in enumerate(g.choices, 1):
+            instead = ", ".join(dict.fromkeys(r for a in c.apps if (r := _entry(a).get("replaces"))))
+            print(f"    ({i}) {c.label}" + (f"  · instead of {instead}" if instead else ""))
+        ids = [c.id for c in g.choices]
+        default = " ".join(str(ids.index(c.id) + 1) for c in g.picked(new.choices.get(gid), strict=False))
+        picks = _pick_numbers(_ask("  Pick (e.g. 1 2)", default), len(ids)) or _pick_numbers(default, len(ids))
+        new.choices[gid] = [ids[n - 1] for n in dict.fromkeys(sorted(picks))]
+    new.choices = {k: v for k, v in new.choices.items() if k in new.goals}
+    # 5. Email
+    print(f"\n{BOLD}5 of 5  Should apps send real email?{RESET} For password resets, invites and alerts.")
+    print("  No: Mailpit keeps every message on the server, readable at mailpit.<your domain>.")
+    print("  Yes: no Mailpit. Each app's SMTP settings are in its own .env (SMTP_HOST=mailpit as written):")
+    print("       point them at your mail server yourself; until then their email goes nowhere.")
+    new.email = stacklib.Email.SMTP if _yes("Real email?", default=new.email is stacklib.Email.SMTP, assume_yes=False) else stacklib.Email.CATCH
+    return new, root_set
+
+
+def do_setup(argv: list[str]) -> int:
+    """`setup [--answers stack.toml] [--yes] [--no-start]`: the guided first run. Answers five questions (or reads
+    them from a file), shows the plan, writes the root .env keys, stack.toml and every app's .env, then starts."""
+    answers_file = argv[argv.index("--answers") + 1] if "--answers" in argv[:-1] else None
+    assume_yes = "--yes" in argv or "-y" in argv
+    no_start = "--no-start" in argv
+    catalog = load_catalog()
+    if answers_file:
+        stk = stacklib.load_stack(Path(answers_file))
+        root = load_env_file(BASE_DIR / ".env")
+        missing = [k for k in ("DOMAIN", *PATH_KEYS) if not root.get(k) or EXAMPLE_TEXT.search(root.get(k, ""))]
+        if missing:
+            error(f"--answers needs {', '.join(missing)} in the root .env (restore it from a backup, or set them): never guessed")
+            return 1
+        root_set = {"HOMESERVER_USERS": str(stk.users), "WG_TUNNEL": "on" if stacklib.Reach.VPN in stk.reach else "off",
+                    "HOMESERVER_ENV": "prod"}
+    elif not sys.stdin.isatty():
+        error("setup asks questions: run it in a terminal, or pass --answers stack.toml")
+        return 1
+    else:
+        stk, root_set = ask_setup(saved_stack(), catalog)
+    apps = stacklib.stack_apps(stk, catalog)
+    print()
+    plan = show_plan(apps, stk, "prod", f"Your server · {stk.users} user(s) · {', '.join(stk.reach)} · email: {stk.email}")
+    base = [b for b in SERVICES_MIN if b != "cloudflared" or stacklib.Reach.DOMAIN in stk.reach]
+    if stacklib.Reach.VPN in stk.reach and (SERVICES_DIR / "wg-easy").is_dir():
+        base.append("wg-easy")
+    services = [*base, *plan.order]
+    services += [d for s in plan.order for d in shared_dependencies(s)[0] if d not in services]
+    if not _yes("\nWrite the settings?", default=True, assume_yes=assume_yes):
+        info("Cancelled: nothing written")
+        return 0
+    given = ask_values(services) if not answers_file else {}
+    set_root_env(root_set)
+    success(f"root .env: set {', '.join(root_set)}")
+    save_stack(stk)
+    success(f"{STACK_FILE.name}: your answers, saved (in every backup with the root .env)")
+    # write_service_env reads the root .env afresh, so the new DOMAIN is used; start runs in a fresh process for
+    # the same reason (this one loaded the old folders and domain at import).
+    write_stack_envs(services, given, stacklib.stack_env(stk, catalog))
+    if no_start or not _yes("Start now?", default=True, assume_yes=assume_yes):
+        info("Saved. Start any time with: uv run homeserver.py start")
+        return 0
+    return subprocess.run([sys.executable, str(Path(__file__).resolve()), "start", "--env", "prod"]).returncode
+
+
+def show_stack_status(running: set[str]) -> None:
+    """status: your stack first (when there is one), then anything running outside it."""
+    try:
+        stk = saved_stack()
+    except stacklib.StackError as exc:
+        warn(f"stack.toml: {exc}")
+        return
+    if stk is None:
+        return
+    plan = stack_plan(stk, load_catalog())
+    base = stack_base(stk)
+    print(f"  {BOLD}YOUR STACK (stack.toml · 'homeserver.py why <app>' says why each one is there):{RESET}")
+    held = held_hosts()
+    for s in [*base, *plan.order]:
+        marker = f"{GREEN}●{RESET}" if s in running else "○"
+        why = "base" if s in base else "in your stack" if plan.reason[s] == "chosen" else plan.reason[s]
+        hold = "  (held: no admin account yet)" if f"{s}.{DOMAIN}" in held else ""
+        print(f"    {marker} {s:<20} {why}{hold}")
+    extra = sorted(running - set(base) - set(plan.order))
+    if extra:
+        print(f"  {BOLD}Running, not in your stack:{RESET} {' '.join(extra)}")
+    print()
+
+
 def main() -> int:
     global NO_WG_START, WG_ASSUME_YES
     argv = sys.argv[1:]
+    RUN_FAILED.clear()
+    _CONFIG_RESULTS.clear()
 
     # Standalone verb, not part of the <env> <action> <target> pattern below —
     # disk reclaim isn't env/service-scoped, it's a whole-Docker-host operation.
@@ -3392,6 +5466,13 @@ def main() -> int:
     if argv and argv[0] in ("status", "ps"):
         return do_status()
 
+    if argv and argv[0] == "list":
+        which = argv[1] if len(argv) > 1 else ""
+        if which not in ("up", "down"):
+            error("usage: homeserver.py list up|down")
+            return 1
+        return do_list(which)
+
     # Same reasoning again — each affected container's own compose labels
     # say which env it was started under (see do_fix_network), so this
     # doesn't need one passed in either.
@@ -3400,10 +5481,45 @@ def main() -> int:
         if len(argv) < 2:
             error("usage: homeserver.py archive <destination-folder>")
             return 1
+        if not paths_ready():
+            return 1
         return do_archive(argv[1])
+
+    if argv and argv[0] == "paths":
+        return do_paths(argv[1:])
 
     if argv and argv[0] == "fix-network":
         return do_fix_network(assume_yes="--yes" in argv or "-y" in argv)
+
+    if argv and argv[0] == "restore-host-config":
+        snap_arg = argv[argv.index("--snapshot") + 1] if "--snapshot" in argv[:-1] else None
+        from_arg = argv[argv.index("--from") + 1] if "--from" in argv[:-1] else None
+        return do_restore_host_config(snapshot=snap_arg, overwrite="--with-config" in argv, from_dir=from_arg)
+
+    stack_commands = {"plan": do_plan, "why": do_why, "start": do_start, "stop": do_stop, "add": do_add,
+                      "remove": do_remove, "setup": do_setup, "env": do_env}
+    if argv and argv[0] in stack_commands:
+        if argv[0] in ("start", "stop", "add", "remove") and not paths_ready():
+            return 1
+        try:
+            return stack_commands[argv[0]](argv[1:])
+        except stacklib.StackError as exc:
+            error(str(exc))
+            return 1
+
+    if argv and argv[0] == "check-config":
+        rest_args = argv[1:]
+        check_env = HOMESERVER_ENV_DEFAULT
+        if "--env" in rest_args:
+            i = rest_args.index("--env")
+            check_env = rest_args[i + 1] if i + 1 < len(rest_args) else ""
+            del rest_args[i:i + 2]
+        if check_env not in ("dev", "prod"):
+            error("usage: homeserver.py check-config [--env dev|prod] [service ...]")
+            return 1
+        if not paths_ready():
+            return 1
+        return do_check_config(rest_args, check_env)
 
     if len(argv) < 3:
         show_help()
@@ -3416,6 +5532,8 @@ def main() -> int:
     if env in ("help", "--help", "-h"):
         show_help()
         return 0
+    if env in ("dev", "prod") and not paths_ready():
+        return 1
     if env not in ("dev", "prod"):
         error(f"Unknown env '{env}' — use dev or prod")
         show_help()
@@ -3442,6 +5560,7 @@ def main() -> int:
     used_group_or_bundle = False
     snapshot: str | None = None
     image_flag: str | None = None
+    with_config = False
     run_all = run_core = run_monitoring = run_daily = run_browser = run_office = run_automation_ai = run_extra = run_min = run_running = False
 
     i = 0
@@ -3472,6 +5591,8 @@ def main() -> int:
                 error("--snapshot requires a timestamp (e.g. --snapshot 20260710-160628)")
                 return 1
             snapshot = rest[i]
+        elif tok == "--with-config":
+            with_config = True
         elif tok == "--image":
             i += 1
             if i >= len(rest):
@@ -3546,6 +5667,10 @@ def main() -> int:
         if action not in ("up", "-u") or services_to_run != ["immich"] or run_all or run_core or run_monitoring or run_daily or run_browser or run_office or run_automation_ai or run_extra or run_min or run_running:
             error("--no-ml is only valid with 'up immich' on its own (excludes immich-ml)")
             return 1
+
+    if with_config and action != "restore":
+        error("--with-config is only valid with the restore action (restore-host-config takes it too)")
+        return 1
 
     if fresh and action not in ("up", "-u"):
         error("--fresh is only valid with the up action")
@@ -3770,7 +5895,8 @@ def main() -> int:
         # whether it was selected by name, group, tier, or `all`.
         down_profile = "*"
         for service in lst:
-            do_down(service, env, down_profile, no_backup=no_backup)
+            if not do_down(service, env, down_profile, no_backup=no_backup):
+                RUN_FAILED.append(service)
         # Reference count: stop a shared database server once no running
         # service uses it any more (see the Shared databases section).
         release_shared_dbs(env)
@@ -3992,6 +6118,10 @@ def main() -> int:
             if used_group_or_bundle and not confirm_expansion(services_to_run, assume_yes):
                 return 1
             run_list(do_backup, services_to_run, env, profile, "Services")
+        # The root .env (and other config outside services/) belongs to no service: snapshot it on every backup run
+        # (the nightly timer included). An unchanged copy writes nothing.
+        if not backup_host_config():
+            RUN_FAILED.append(HOST_SNAPSHOT)
         # Backing up a stopped app starts its shared server to dump its
         # database; stop it again if nothing running needs it.
         release_shared_dbs(env)
@@ -4006,60 +6136,60 @@ def main() -> int:
             header("Restoring all services from service_data/backup/...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "All services")
+            run_list(do_restore, services, env, profile, "All services", with_config=with_config)
         elif run_core:
             services = SERVICES_MIN + SERVICES_CORE + services_to_run
             header("Restoring core services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Core services")
+            run_list(do_restore, services, env, profile, "Core services", with_config=with_config)
         elif run_monitoring:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + services_to_run
             header("Restoring monitoring services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Monitoring services")
+            run_list(do_restore, services, env, profile, "Monitoring services", with_config=with_config)
         elif run_daily:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + services_to_run
             header("Restoring daily services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Daily services")
+            run_list(do_restore, services, env, profile, "Daily services", with_config=with_config)
         elif run_browser:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + services_to_run
             header("Restoring browser services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Browser services")
+            run_list(do_restore, services, env, profile, "Browser services", with_config=with_config)
         elif run_office:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + SERVICES_OFFICE + services_to_run
             header("Restoring office services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Office services")
+            run_list(do_restore, services, env, profile, "Office services", with_config=with_config)
         elif run_automation_ai:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + SERVICES_OFFICE + SERVICES_AUTOMATION_AI + services_to_run
             header("Restoring automation-ai services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Automation-AI services")
+            run_list(do_restore, services, env, profile, "Automation-AI services", with_config=with_config)
         elif run_extra:
             services = SERVICES_MIN + SERVICES_CORE + SERVICES_MONITORING + SERVICES_DAILY + SERVICES_BROWSER + SERVICES_OFFICE + SERVICES_AUTOMATION_AI + SERVICES_EXTRA + services_to_run
             header("Restoring extra services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Extra services")
+            run_list(do_restore, services, env, profile, "Extra services", with_config=with_config)
         elif run_min:
             services = SERVICES_MIN + services_to_run
             header("Restoring min services...")
             if not confirm_expansion(services, assume_yes):
                 return 1
-            run_list(do_restore, services, env, profile, "Min services")
+            run_list(do_restore, services, env, profile, "Min services", with_config=with_config)
         else:
             header("Restoring services...")
             if used_group_or_bundle and not confirm_expansion(services_to_run, assume_yes):
                 return 1
-            run_list(do_restore, services_to_run, env, profile, "Services", snapshot=snapshot)
+            run_list(do_restore, services_to_run, env, profile, "Services", snapshot=snapshot, with_config=with_config)
         release_shared_dbs(env)
 
     elif action == "reset":
@@ -4177,7 +6307,7 @@ def main() -> int:
         header(f"Migrating database{' to ' + image_flag if image_flag else ' to postgres-alpine'}...")
         run_list(do_migrate, services_to_run, env, profile, "Services", image_override=image_flag)
 
-    return 0
+    return 1 if RUN_FAILED else 0
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-admin
-        image: makeplane/plane-admin:v1.4.2
+        image: makeplane/plane-admin:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -60,7 +60,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+            - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 3
@@ -69,7 +69,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+            - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 6
@@ -78,10 +78,15 @@ spec:
             command:
             - sh
             - -c
-            - curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1
+            - curl -fsS http://127.0.0.1:3000/god-mode >/dev/null || exit 1
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 4
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -115,7 +120,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -126,7 +131,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-mq
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -134,7 +139,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -143,7 +148,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-api
-        image: makeplane/plane-backend:v1.4.2
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-api.sh
         envFrom:
@@ -208,7 +213,12 @@ spec:
             - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)
           timeoutSeconds: 10
           periodSeconds: 10
-          failureThreshold: 11
+          failureThreshold: 35
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -242,7 +252,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -253,7 +263,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-mq
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -261,7 +271,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -270,7 +280,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-beat
-        image: makeplane/plane-backend:v1.4.2
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-beat.sh
         envFrom:
@@ -287,6 +297,11 @@ spec:
           value: redis://$(CACHE_HOST):$(CACHE_PORT)/
         - name: SECRET_KEY
           value: $(SECRET_KEY)
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -314,7 +329,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-plane-mq
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -322,7 +337,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -331,7 +346,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-migrator
-        image: makeplane/plane-backend:v1.4.2
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-migrator.sh
         envFrom:
@@ -346,6 +361,11 @@ spec:
           value: redis://$(CACHE_HOST):$(CACHE_PORT)/
         - name: SECRET_KEY
           value: $(SECRET_KEY)
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
       restartPolicy: OnFailure
@@ -381,7 +401,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -429,6 +449,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-plane-data
           mountPath: /data
@@ -464,6 +489,8 @@ spec:
         app.kubernetes.io/part-of: homeserver
         homeserver/service: plane
         app.kubernetes.io/name: plane-mq
+      annotations:
+        homeserver/config-sha256: 75e8d1d15568b80915b9c248f52a904c7dc99e5c05e96895412bab31c7831df5
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -472,7 +499,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -484,7 +511,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-mq
-        image: rabbitmq:4.3.6-alpine
+        image: rabbitmq:4.4.1-alpine
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -523,15 +550,31 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 19
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-plane-plane-rabbitmq-alpine
           mountPath: /var/lib/rabbitmq
+        - name: files
+          mountPath: /etc/rabbitmq/conf.d/90-deprecated-features.conf
+          subPath: services-plane-rabbitmq-90-deprecated-features-con
+          readOnly: true
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-plane-plane-rabbitmq-alpine
         persistentVolumeClaim:
           claimName: plane-plane-rabbitmq-alpine
+      - name: files
+        configMap:
+          name: plane-mq-files
+          items:
+          - key: services-plane-rabbitmq-90-deprecated-features-con
+            path: services-plane-rabbitmq-90-deprecated-features-con
+            mode: 420
   strategy:
     type: Recreate
 ---
@@ -567,7 +610,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -579,7 +622,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-proxy
-        image: makeplane/plane-proxy:v1.4.2
+        image: makeplane/plane-proxy:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -621,6 +664,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 9
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         volumeMounts:
         - name: files
           mountPath: /etc/caddy/Caddyfile
@@ -635,7 +683,7 @@ spec:
           items:
           - key: services-plane-caddyfile
             path: services-plane-caddyfile
-            mode: 493
+            mode: 420
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -667,7 +715,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: plane-redis
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - valkey-server
         - --save
@@ -695,6 +743,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 60
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-plane-plane-redis-alpine
           mountPath: /data
@@ -737,7 +790,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -749,7 +802,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-space
-        image: makeplane/plane-space:v1.4.2
+        image: makeplane/plane-space:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -789,6 +842,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 4
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -822,7 +880,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -834,7 +892,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-web
-        image: makeplane/plane-frontend:v1.4.2
+        image: makeplane/plane-frontend:v1.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -874,6 +932,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 4
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -907,7 +970,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plane-env
@@ -918,7 +981,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-mq
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -926,7 +989,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plane-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -935,7 +998,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plane-worker
-        image: makeplane/plane-backend:v1.4.2
+        image: makeplane/plane-backend:v1.5.1
         args:
         - ./bin/docker-entrypoint-worker.sh
         envFrom:
@@ -960,5 +1023,10 @@ spec:
           value: redis://$(CACHE_HOST):$(CACHE_PORT)/
         - name: SECRET_KEY
           value: $(SECRET_KEY)
+        resources:
+          requests:
+            memory: 2Gi
+          limits:
+            memory: 2Gi
         securityContext:
           allowPrivilegeEscalation: false

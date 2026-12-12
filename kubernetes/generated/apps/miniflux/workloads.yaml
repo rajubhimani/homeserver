@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: miniflux-env
@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: miniflux
-        image: miniflux/miniflux:2.3.3
+        image: miniflux/miniflux:2.3.6
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -90,5 +90,10 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false

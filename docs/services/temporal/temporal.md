@@ -7,6 +7,8 @@
 **Purpose:** Durable execution engine for reliable distributed workflows — automatic retries, state persistence, and long-running processes that survive crashes.
 **Port:** `8138` (host) → `8080` (container, `temporal-ui`) | **Data:** DB in a named volume; no `DATA_ROOT`-scoped app data | **Requires:** Postgres
 
+**Pinned versions:** `temporalio/server` and `temporalio/admin-tools` `1.32.3`, `temporalio/ui` `2.60.1` (`TEMPORAL_VERSION`/`TEMPORAL_ADMINTOOLS_VERSION`/`TEMPORAL_UI_VERSION` in `.env`; checked 2026-12-10: 1.32.3 is a security patch). 1.32.2 is a patch with security fixes; its one potential break is that `ValidateWorkerDeploymentVersionComputeConfig` now needs namespace write access ([release notes](https://github.com/temporalio/temporal/releases/tag/v1.32.2)). Patches inside a minor need no stepping; only minor moves do (see below).
+
 **Database:** on the shared Postgres server ([shared-postgres](../shared-postgres.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-postgres` before this service and creates its database plus `temporal_visibility` and login from `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` in `services/temporal/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
 
@@ -27,7 +29,7 @@ Open `https://temporal.<domain>/` (or `http://<host>:8138` in dev) — no login/
 
 ## Architecture — 6 containers (database on `shared-postgres`); the deprecated `temporalio/auto-setup` image is no longer used
 
-- **Database:** two databases (`${POSTGRES_DB}` and `temporal_visibility`) on `shared-postgres`, `DB=postgres12` driver (works for any Postgres 12+, not a version pin — the shared server runs `postgres:18.6-alpine`, not the `postgres:16` the official `.env` happens to pin)
+- **Database:** two databases (`${POSTGRES_DB}` and `temporal_visibility`) on `shared-postgres`, `DB=postgres12` driver (works for any Postgres 12+, not a version pin — the shared server runs `postgres:18.7-alpine`, not the `postgres:16` the official `.env` happens to pin)
 - `temporal-schema-setup` — one-shot (`temporalio/admin-tools`, `restart: "no"`): runs `temporal-sql-tool create`/`setup-schema`/`update-schema` for both the main and visibility databases before the server starts. Replaces what the deprecated `temporalio/auto-setup` image used to do automatically at boot; idempotent (a no-op once already applied).
 - `temporal` — `temporalio/server` image (not `auto-setup`): runs the actual server (frontend/history/matching/internal-worker services bundled in one process); expects the schema to already exist, which `temporal-schema-setup` provides
 - `temporal-create-namespace` — one-shot (`temporalio/admin-tools`, `restart: "no"`): registers the `default`/`staging`/`production` namespaces (describe-then-create, idempotent) — replaces `auto-setup`'s automatic `default`-namespace registration, extended to three namespaces here
@@ -182,7 +184,7 @@ The frontend's health check is `nc -z temporal 7233`: the container's own name, 
 
 ## Managed-cloud parity
 
-The worker connects through Temporal's standard [environment configuration](https://docs.temporal.io/develop/environment-configuration) (`temporalio.envconfig`): `TEMPORAL_ADDRESS` (default `temporal:7233`), `TEMPORAL_API_KEY`, `TEMPORAL_TLS*` / `TEMPORAL_CLIENT_CERT_PATH`, and `TEMPORAL_NAMESPACES` (comma-separated; default `default,staging,production`), all in `.env`. Before 2026-10-03 the address was hardcoded in `worker.py`. To move to [Temporal Cloud](https://docs.temporal.io/cloud/overview.md), set `TEMPORAL_ADDRESS=<ns>.<account>.tmprl.cloud:7233`, the Cloud namespace names and an API key; no code changes. Its [automated migration](https://docs.temporal.io/cloud/migrate/automated) moves running workflows. The server version doesn't constrain this, since every SDK supports every server ([10 — New Services](../../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). The worker image is tagged `1.34.0-envconfig` (SDK 1.34.0). The code in `service_data/data/temporal/worker/` is a copy seeded from the image on first start, so an existing install keeps its old copy until that folder is replaced.
+The worker connects through Temporal's standard [environment configuration](https://docs.temporal.io/develop/environment-configuration) (`temporalio.envconfig`): `TEMPORAL_ADDRESS` (default `temporal:7233`), `TEMPORAL_API_KEY`, `TEMPORAL_TLS*` / `TEMPORAL_CLIENT_CERT_PATH`, and `TEMPORAL_NAMESPACES` (comma-separated; default `default,staging,production`), all in `.env`. Before 2026-10-03 the address was hardcoded in `worker.py`. To move to [Temporal Cloud](https://docs.temporal.io/cloud/overview.md), set `TEMPORAL_ADDRESS=<ns>.<account>.tmprl.cloud:7233`, the Cloud namespace names and an API key; no code changes. Its [automated migration](https://docs.temporal.io/cloud/migrate/automated) moves running workflows. The server version doesn't constrain this, since every SDK supports every server ([10 — New Services](../../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). The worker image is tagged `1.37.0-envconfig` (SDK 1.37.0). The code in `service_data/data/temporal/worker/` is a copy seeded from the image on first start, so an existing install keeps its old copy until that folder is replaced.
 
 
 **Two worker fixes found on the 2026-10-03 fresh install:**
@@ -192,3 +194,7 @@ The worker connects through Temporal's standard [environment configuration](http
 ---
 
 [← Services Reference](../../11-services-reference.md) | [Home](../../../setup.md)
+
+## Memory limits
+
+`compose.yml` caps these containers with `deploy.resources.limits.memory` (added 2026-11-08): `temporal-schema-setup` 256M, `temporal-create-namespace` 256M. Limits are sized from measured idle with headroom, or upstream's documented minimum where one exists; a backstop against one container exhausting host RAM — raise it if `docker inspect <name> --format '{{.State.OOMKilled}}'` shows true.

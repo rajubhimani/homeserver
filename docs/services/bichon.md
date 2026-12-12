@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Lightweight email archiver: pulls mail from any IMAP account (password or OAuth2) and gives you very fast full-text search, tags, conversation threads, an attachment browser and a contacts view. Single Rust binary, no database container.
-**Port:** `8154` (host) → `15630` (container) | **Data:** `bichon-data` named volume (index + compressed mail + metadata) | **Requires:** nothing | **Memory:** no hard limit set; upstream recommends 2GB+ RAM for 10+ accounts / 200GB+ of mail; measured idle with an empty archive ~22MB
+**Port:** `8154` (host) → `15630` (container) | **Data:** `bichon-data` named volume (index + compressed mail + metadata) | **Requires:** nothing | **Memory:** capped in compose.yml (added 2026-11-08): `bichon` 2G, `bichon-init` 64M; upstream recommends 2GB+ RAM for 10+ accounts / 200GB+ of mail; measured idle with an empty archive ~22MB 
 
 Upstream: [github.com/rustmailer/bichon](https://github.com/rustmailer/bichon).
 
@@ -26,7 +26,7 @@ Open `https://bichon.<domain>/` (or `http://<host>:8154` in dev).
 Bichon always creates a built-in `admin` user with the publicly documented default password `admin@bichon`, and has no env var to set it. So compose.yml runs a one-shot **`bichon-init`** container (`curlimages/curl`, script `services/bichon/init-admin.sh`) after Bichon is healthy, on every `up`:
 
 - `BICHON_ADMIN_PASSWORD` (from `.env`) already works → nothing to do.
-- The default `admin@bichon` works → logs in with it and switches the password to `BICHON_ADMIN_PASSWORD` via Bichon's own API (`POST /api/v1/users/<id>`), then checks the default no longer works.
+- The default `admin@bichon` works → switches the password to `BICHON_ADMIN_PASSWORD`, then checks the default no longer works. Since Bichon 2.4.5 the default password logs in without a session: it returns `must_change_password` and a one-time `change_ticket`, which the script sends with the new password to `POST /api/auth/password/change` (found and fixed by the 2026-12-10 live test: on 2.4.8 the old path left admin on the public default). Older versions still go through `POST /api/v1/users/<id>` with a session token.
 - Neither works → the password was changed in the UI (Settings → Profile); it prints a warning and leaves it alone. Update `.env` to match if you want `.env` to stay the source of truth.
 
 It refuses to run with the password left as the default, or containing `"` / `\`. Check what it did with `docker logs bichon-init`. All paths were tested on 2026-09-26 against a throwaway Bichon 2.0.3.
@@ -53,7 +53,7 @@ Then choose OAuth2 when adding the account and sign in. **Not yet tested end to 
 
 Everything lives in the `bichon-data` named volume. `homeserver.py down bichon` snapshots it into `service_data/backup/bichon/` like any other named volume. The index, blob store and metadata DB must be backed up together, and a stopped container gives a consistent snapshot. Mail is stored compressed and deduplicated (identical bodies/attachments are stored once), so the volume is usually smaller than the mailbox.
 
-Deliberately a named volume rather than a `service_data/` bind mount: upstream warns that the index gets corrupted on network or unusual filesystems, and `service_data/` can sit on an NTFS/fuseblk drive on some hosts (on this one it's ext4 on `/mnt/mydata`; only `/mnt/media` is NTFS). A named volume keeps Bichon on Docker's own storage either way.
+Deliberately a named volume rather than a `service_data/` bind mount: upstream warns that the index gets corrupted on network or unusual filesystems, and `service_data/` can sit on an NTFS/fuseblk drive on some hosts. A named volume keeps Bichon on Docker's own storage either way.
 
 ## Gotchas
 

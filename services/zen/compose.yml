@@ -7,6 +7,10 @@ services:
     # stays current.
     image: lscr.io/linuxserver/zen:latest
     container_name: zen
+    deploy:
+      resources:
+        limits:
+          memory: 3G
     restart: unless-stopped
     env_file: .env
     environment:
@@ -36,7 +40,10 @@ services:
     # Firefox-based (like services/firefox), not Chromium — no seccomp
     # relaxation needed, unlike chromium/brave.
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://127.0.0.1:3000/ || exit 1"]
+      # Local choice: linuxserver's image ships no HEALTHCHECK and documents no health endpoint. SUBFOLDER
+      # "prefixes every route" (docs.linuxserver.io/selkies/user-guide/configuration), so "/" is a 404 and the
+      # page lives at the subfolder; checking "/" kept every browser unhealthy (live test 2026-12-11).
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:3000$${SUBFOLDER:-/} || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3

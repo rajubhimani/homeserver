@@ -10,8 +10,12 @@ services:
   # '/home/node/.n8n/config'" -- confirmed live via an actual
   # wipe-and-restart test, not assumed.
   n8n-permissions:
-    image: alpine:3.24.2
+    image: alpine:3.25.0
     container_name: n8n-permissions
+    deploy:
+      resources:
+        limits:
+          memory: 64M
     restart: "no"
     user: "0:0"
     volumes:
@@ -19,8 +23,12 @@ services:
     command: sh -c "mkdir -p /n8n-data && chown -R 1000:1000 /n8n-data"
 
   n8n:
-    image: n8nio/n8n:2.41.6
+    image: n8nio/n8n:2.50.8
     container_name: n8n
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     restart: unless-stopped
     env_file: .env
     environment:

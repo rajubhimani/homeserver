@@ -7,8 +7,12 @@ services:
   ghostfolio-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: ghostfolio-redis
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     env_file: .env
     command: >-
@@ -22,8 +26,12 @@ services:
       - homeserver
 
   ghostfolio:
-    image: ghostfolio/ghostfolio:3.77.0
+    image: ghostfolio/ghostfolio:3.104.0
     container_name: ghostfolio
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     init: true
     cap_drop:

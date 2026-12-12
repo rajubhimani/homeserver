@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-authentik-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -38,7 +38,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: authentik-permissions
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -56,7 +56,7 @@ spec:
           mountPath: /authentik-data
       containers:
       - name: authentik-server
-        image: ghcr.io/goauthentik/server:2026.8.4
+        image: ghcr.io/goauthentik/server:2026.11.0
         args:
         - server
         envFrom:
@@ -79,6 +79,8 @@ spec:
           value: $(POSTGRES_USER)
         - name: AUTHENTIK_SECRET_KEY
           value: $(AUTHENTIK_SECRET_KEY)
+        - name: AUTHENTIK_WEB__BASE_URL
+          value: https://authentik.$(DOMAIN)
         ports:
         - containerPort: 9000
         - containerPort: 9443
@@ -104,6 +106,11 @@ spec:
           periodSeconds: 10
           timeoutSeconds: 3
           failureThreshold: 3
+        resources:
+          requests:
+            memory: 768Mi
+          limits:
+            memory: 768Mi
         volumeMounts:
         - name: v-authentik-data
           mountPath: /media
@@ -150,7 +157,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-authentik-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -158,7 +165,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: authentik-permissions
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -176,7 +183,7 @@ spec:
           mountPath: /authentik-data
       containers:
       - name: authentik-worker
-        image: ghcr.io/goauthentik/server:2026.8.4
+        image: ghcr.io/goauthentik/server:2026.11.0
         args:
         - worker
         envFrom:
@@ -199,6 +206,8 @@ spec:
           value: $(POSTGRES_USER)
         - name: AUTHENTIK_SECRET_KEY
           value: $(AUTHENTIK_SECRET_KEY)
+        - name: AUTHENTIK_WEB__BASE_URL
+          value: https://authentik.$(DOMAIN)
         startupProbe:
           exec:
             command:
@@ -224,6 +233,11 @@ spec:
           periodSeconds: 10
           timeoutSeconds: 3
           failureThreshold: 3
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-authentik-data
           mountPath: /media

@@ -2,6 +2,10 @@ services:
   appflowy-db:
     image: pgvector/pgvector:pg16
     container_name: appflowy-db
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:
@@ -21,8 +25,12 @@ services:
   appflowy-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: appflowy-redis
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     command: valkey-server --save "" --stop-writes-on-bgsave-error no
     volumes:
@@ -41,6 +49,10 @@ services:
   appflowy-minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: appflowy-minio
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     command: server /data --console-address ":9001"
     env_file: .env
@@ -60,6 +72,10 @@ services:
   appflowy-minio-setup:
     image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
     container_name: appflowy-minio-setup
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     restart: "no"
     env_file: .env
     entrypoint: >
@@ -75,8 +91,12 @@ services:
       - homeserver
 
   appflowy-gotrue:
-    image: appflowyinc/gotrue:0.18.11
+    image: appflowyinc/gotrue:0.22.7
     container_name: appflowy-gotrue
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     env_file: .env
     environment:
@@ -86,7 +106,10 @@ services:
       # search_path is scoped to this connection string only (not the DB role) so it
       # doesn't affect AppFlowy Cloud's migrations, which assume unqualified names
       # resolve to public — see appflowy-cloud's APPFLOWY_DATABASE_URL below.
-      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?options=-c%20search_path%3Dauth%2Cpublic
+      # "?search_path=auth" is upstream's form (AppFlowy-Cloud deploy.env GOTRUE_DATABASE_URL). The libpq-style
+      # "?options=-c search_path=..." used before is refused by this image's pgx v5 driver: gotrue exited before
+      # creating the auth schema, and appflowy-cloud's migrations then failed on 'schema "auth" does not exist'.
+      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?search_path=auth
       GOTRUE_SITE_URL: https://appflowy.${DOMAIN}
       GOTRUE_URI_ALLOW_LIST: "https://appflowy.${DOMAIN}/**,appflowy-flutter://**"
       GOTRUE_DISABLE_SIGNUP: "false"
@@ -112,8 +135,12 @@ services:
       - homeserver
 
   appflowy-cloud:
-    image: appflowyinc/appflowy_cloud:0.19.0
+    image: appflowyinc/appflowy_cloud:0.22.8
     container_name: appflowy-cloud
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:
@@ -152,8 +179,12 @@ services:
       - homeserver
 
   appflowy-web:
-    image: appflowyinc/appflowy_web:0.19.4
+    image: appflowyinc/appflowy_web:0.22.5
     container_name: appflowy-web
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     environment:
       APPFLOWY_BASE_URL: https://appflowy.${DOMAIN}
@@ -168,8 +199,12 @@ services:
       - homeserver
 
   appflowy-admin:
-    image: appflowyinc/admin_frontend:0.18.2
+    image: appflowyinc/admin_frontend:0.22.2
     container_name: appflowy-admin
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     env_file: .env
     environment:
@@ -184,8 +219,12 @@ services:
       - homeserver
 
   appflowy-nginx:
-    image: nginx:1.31.7-alpine
+    image: nginx:1.31.11-alpine
     container_name: appflowy-nginx
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     restart: unless-stopped
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro

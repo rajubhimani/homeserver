@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -38,12 +38,15 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: firefly-permissions
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         args:
-        - chown
-        - -R
-        - '33:33'
-        - /var/www/html/storage
+        - sh
+        - -c
+        - mkdir -p /var/www/html/storage/app/public /var/www/html/storage/build /var/www/html/storage/database /var/www/html/storage/debugbar
+          /var/www/html/storage/export /var/www/html/storage/framework/cache/data /var/www/html/storage/framework/sessions
+          /var/www/html/storage/framework/testing /var/www/html/storage/framework/views/twig /var/www/html/storage/framework/views/v1
+          /var/www/html/storage/framework/views/v2 /var/www/html/storage/logs /var/www/html/storage/upload && chown -R 33:33
+          /var/www/html/storage
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -57,7 +60,7 @@ spec:
           subPath: storage
       containers:
       - name: firefly
-        image: fireflyiii/core:version-6.7.9
+        image: fireflyiii/core:version-6.7.15
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -127,10 +130,11 @@ spec:
           timeoutSeconds: 3
           periodSeconds: 5
           failureThreshold: 63
-        securityContext:
-          runAsUser: 0
-          runAsGroup: 0
-          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-firefly-data
           mountPath: /var/www/html/storage
@@ -138,6 +142,8 @@ spec:
         - name: v-firefly-data
           mountPath: /var/www/html/storage/upload
           subPath: storage/upload
+        securityContext:
+          allowPrivilegeEscalation: false
       volumes:
       - name: v-firefly-data
         persistentVolumeClaim:
@@ -175,7 +181,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -184,7 +190,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: firefly-cron
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -197,6 +203,11 @@ spec:
             name: homeserver-root
         - secretRef:
             name: firefly-env
+        resources:
+          requests:
+            memory: 64Mi
+          limits:
+            memory: 64Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -230,7 +241,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -239,7 +250,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: firefly-importer
-        image: fireflyiii/data-importer:version-2.3.5
+        image: fireflyiii/data-importer:version-2.3.10
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -288,6 +299,11 @@ spec:
           timeoutSeconds: 3
           periodSeconds: 3
           failureThreshold: 23
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-firefly-firefly-importer-upload
           mountPath: /var/www/html/storage/upload

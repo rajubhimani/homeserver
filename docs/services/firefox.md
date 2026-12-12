@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** A real Firefox browser running on the server, controlled remotely from any device's own browser — for reaching sites that are blocked on your local device or network.
-**Port:** `8145` (host, dev-only direct access) → `3000` (container) | **Public access:** `https://browser.${DOMAIN}/firefox/` via the [Browser Hub](browser-hub.md), not its own subdomain | **Data:** `service_data/data/firefox/config/` | **Requires:** nothing (single container, no DB) | **Memory:** no hard limit set; measured idle ~207MB
+**Port:** `8145` (host, dev-only direct access) → `3000` (container) | **Public access:** `https://browser.${DOMAIN}/firefox/` via the [Browser Hub](browser-hub.md), not its own subdomain | **Data:** `service_data/data/firefox/config/` | **Requires:** nothing (single container, no DB) | **Memory:** capped in compose.yml (added 2026-11-08): `firefox` 3G; measured idle ~207MB 
 
 ---
 
@@ -57,6 +57,7 @@ There's no separate "client" to connect — the browser tab you open *is* the wh
 
 - **`shm_size: "1gb"`** is required — without it, modern JS-heavy sites (including video sites) can crash or fail to render, per upstream's own docs.
 - Upstream's generic image description warns of "privileged access to the host system" — this refers to the container's own internal root/desktop-session model, not the Docker `--privileged` flag or host device access. This compose file does not set `privileged: true` or add extra `cap_add`/`security_opt`.
+- The status page's `/health/<browser>` probes request each browser's own path (`/firefox/` and so on) since 2026-12-11. Selkies serves every route under `SUBFOLDER`, so `/` is a 404. The page counted that as up anyway (any status below 500), so the change makes the probe check the real page; it doesn't fix a visible fault.
 - The landing page's `/health/browser` route (representing the whole hub, since the hub itself is a static page not a container) probes this container directly and expects a plain 200 — there's no auth gate on this container anymore to produce a 401 through. The container's own Docker healthcheck is a plain unauthenticated `curl` against the root path.
 
 ---

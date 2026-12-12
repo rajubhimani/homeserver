@@ -291,12 +291,16 @@ data:
     - One drive for OS + Docker (SSD preferred)
     - One drive for data (internal or USB, formatted ext4)
     - Ubuntu 24.04 LTS (or any Debian-based distro) for the primary/production deployment target described below — Docker Desktop works fine on Mac/Windows for development
-    - [uv](https://docs.astral.sh/uv/) to run `homeserver.py` (`uv sync` once, then `uv run homeserver.py ...`) — no other dependencies, it's stdlib-only. `pyproject.toml` pins the exact Python minor version (currently 3.14); `uv` downloads a matching interpreter automatically if you don't already have one, so you don't need to install Python yourself
+    - [uv](https://docs.astral.sh/uv/) to run `homeserver.py` (`uv sync` once, then `uv run homeserver.py ...`) — no other dependencies, it's stdlib-only. `pyproject.toml` pins the exact Python minor version (currently 3.15, Fedora 45's system Python); `uv` downloads a matching interpreter automatically if you don't already have one, so you don't need to install Python yourself
     - A domain on Cloudflare — or use [Tailscale](docs/03b-tailscale.md) for local/testing access
 
     ---
 
     ## Setup path
+
+    **Guided:** once Docker and the drives are ready, `make setup` asks five questions, writes every `.env` and starts what you picked: [18 — Guided setup](docs/18-guided-setup.md).
+
+    **Shortest route:** [INSTALL.md](INSTALL.md) walks the whole install with one `make` command per step and links back to the docs below.
 
     Go through these in order. Each doc links to the next.
 
@@ -550,6 +554,7 @@ data:
     - [Home](/)
 
     - Setup Guide
+      - [Installation guide (make)](/INSTALL.md "Fresh machine to running stack, one make command per step, every host fix")
       - [01 — Prepare Data Drive](/docs/01-data-drive.md "Format the data drive, mount it, create the folder structure")
       - [02 — Docker + Shared Network](/docs/02-docker-network.md "Install Docker, create the homeserver bridge network")
       - [03 — Choose Access Method](/docs/03-access.md "Pick Cloudflare (public) or Tailscale (private) — only do one")
@@ -567,6 +572,7 @@ data:
       - [13 — Auth Posture](/docs/13-auth-posture.md "Which services have real accounts, a shared password, or no login at all — and Authentik forward-auth candidacy")
       - [14 — Service Comparison](/docs/14-service-comparison.md "Overlapping apps grouped side by side with memory cost and version currency — what to prune")
       - [15 — Starting & Stopping Services](/docs/15-starting-services.md "Every way to start/stop services — up, tiers, groups, restart, update, precreate, restore, reset — and what happens automatically")
+      - [18 — Guided Setup and Your Stack](/docs/18-guided-setup.md "Five questions, every .env written, then setup, add, remove, start, stop and status for your own stack")
       - [Docker Cheatsheet](/docs/docker-cheatsheet.md "Images, containers, volumes, networks, cleanup commands")
       - [Docker Resource Limits](/docker/README.md "Cap the Docker daemon's total CPU, memory, and disk usage on the host")
 

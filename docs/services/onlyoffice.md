@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Real-time collaborative in-browser editing of Word/Excel/PowerPoint documents stored in [Nextcloud](nextcloud.md), via the standalone ONLYOFFICE Document Server (Community Edition) instead of Nextcloud's built-in CODE (Collabora) editor.
-**Port:** `8150` (host) → `80` (container) | **Data:** `service_data/data/onlyoffice/` (`data/`, `log/`, `lib/` — see below) | **Requires:** nothing — self-contained, bundles its own Postgres/RabbitMQ/Redis internally (see "Data paths" below); Nextcloud itself is what depends on this, via its `onlyoffice` connector app | **Memory:** ONLYOFFICE's own docs recommend 2 CPU / 6GB RAM minimum for production workloads; measured idle on this stack, no documents open: **~434MB** — the official figure is a headroom recommendation for heavier concurrent use, not what an idle or lightly-used family instance actually costs.
+**Port:** `8150` (host) → `80` (container) | **Data:** `service_data/data/onlyoffice/` (`data/`, `log/`, `lib/` — see below) | **Requires:** nothing — self-contained, bundles its own Postgres/RabbitMQ/Redis internally (see "Data paths" below); Nextcloud itself is what depends on this, via its `onlyoffice` connector app | **Memory:** capped in compose.yml (added 2026-11-08): `onlyoffice` 4G; ONLYOFFICE's own docs recommend 2 CPU / 6GB RAM minimum for production workloads; measured idle on this stack, no documents open: **~434MB** — the official figure is a headroom recommendation for heavier concurrent use, not what an idle or lightly-used family instance actually costs. 
 **Pinned version:** `onlyoffice/documentserver:10.0.0.1`, current stable (Docker Hub tags checked 2026-10-17; `latest` = 10.0.0.1). Updated from 9.4.0.1.
 
 ## Why a standalone container instead of the built-in CODE server
@@ -58,6 +58,16 @@ Confirmed against ONLYOFFICE's and Nextcloud's own current documentation, not as
 
 Nextcloud itself now ships a competing option, **Euro-Office** (launched June 2026) — a fork of ONLYOFFICE's own open-source engine that Nextcloud maintains directly, with no concurrent-document cap at all. It was evaluated when this service was added and deliberately not chosen yet: real self-hosters report it works on a traditional (non-AIO) setup like this stack's, but its Nextcloud connector app had **74 open GitHub issues** at the time of evaluation (locale bugs, a document-unlock bug, minor UI glitches) consistent with a project that's ~3 months old. Worth re-evaluating in 6–12 months once it's had more time to stabilize — switching later costs nothing beyond the setup time, since documents are stored in plain, editor-agnostic formats regardless of which engine touches them.
 
+## Which files open, and how ONLYOFFICE reaches Nextcloud (set automatically)
+
+`homeserver.py start`/`add` run `services/nextcloud/configure-family-apps.py` after Nextcloud or its support starts ([18 — Guided setup](../18-guided-setup.md)). Besides installing the app, it sets:
+
+- **Formats opened on click (`defFormats`):** the app's defaults (`docx`, `xlsx`, `pptx`, `pdf`) plus `odt`, `ods`, `odp`, `odg`, `rtf`, `doc`, `xls`, `ppt`. Without these, Nextcloud *downloads* an `.odt` instead of opening it. Nextcloud's own sample files in `Templates/` are `.odt`, so a fresh install hits this at once (seen 2026-12-12).
+- **Formats editable (`editFormats`):** `odt`, `ods`, `odp`, `txt`, `csv`. The app's own format list marks these `lossy-edit`: saving can drop formatting only LibreOffice knows. `doc`, `xls` and `ppt` open read-only, and ONLYOFFICE offers to convert them.
+- **Internal address (`StorageUrl` = `http://nextcloud/`, the app's "Server address for internal requests from ONLYOFFICE Docs"):** ONLYOFFICE fetches files and sends saves over the Docker network, not out through Cloudflare and back. Those round trips failed with Cloudflare 530s. For this, `nextcloud` is added to Nextcloud's `trusted_domains`. That name only resolves on the internal network; visitors arrive through nginx with the public domain.
+
+Change the formats later in **Administration settings → ONLYOFFICE**; the script sets them again only when it runs. Check the connection with `docker exec -u www-data nextcloud php occ onlyoffice:documentserver --check`.
+
 ## JWT secret
 
 `JWT_SECRET` (`services/onlyoffice/.env`) authenticates every request between Nextcloud and this container — without it, anyone who can reach `onlyoffice.${DOMAIN}` could open/edit documents directly. It must be entered **verbatim** as the "Secret key" in Nextcloud's ONLYOFFICE admin page above; a mismatch fails with a JWT/token error on the connection test, not a helpful "wrong secret" message. `.env.example` documents `openssl rand -hex 32` as the generation command — the version already in `.env` was generated the same way when this service was added.
@@ -76,11 +86,12 @@ The image ships its own standalone demo/sandbox editor at `/example/` (own isola
 
 ## Data paths
 
-Three bind-mounted subdirectories under `DATA_ROOT` (`service_data/data/onlyoffice/`), matching ONLYOFFICE's own documented Docker volume layout:
+Four bind-mounted subdirectories under `DATA_ROOT` (`service_data/data/onlyoffice/`), matching ONLYOFFICE's own documented Docker volume layout:
 
 - `data/` → `/var/www/onlyoffice/Data` — server certificates/keys used internally by the Document Server.
 - `log/` → `/var/log/onlyoffice` — application logs.
 - `lib/` → `/var/lib/onlyoffice` — converted-file cache.
+- `fonts/` → `/usr/share/fonts/truetype/custom` — your own fonts (drop `.ttf`/`.otf` files in and restart). It is the image's fourth `VOLUME`; until 2026-12-11 it wasn't mapped and each run left an anonymous volume.
 
 No database — unlike most services in this stack, the Community Edition documentserver image bundles its own internal Postgres/RabbitMQ/Redis inside the single container rather than needing sibling containers, so there's nothing else in `compose.yml` beyond the one `onlyoffice` service.
 

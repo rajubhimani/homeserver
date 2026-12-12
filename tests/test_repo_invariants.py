@@ -19,7 +19,7 @@ SERVICES = json.loads((REPO / "services.json").read_text())["services"]
 BY_SLUG = {s["slug"]: s for s in SERVICES}
 KNOWN_TIERS = {"min", "core", "monitoring", "daily", "browser", "office", "automation-ai", "extra", "manual", "shared"}
 ABOVE_CORE = {"monitoring", "daily", "browser", "office", "automation-ai", "extra", "manual"}
-INJECTED_VARS = {"DOMAIN", "DATA_ROOT", "DOCKER_SOCKET", "HOMESERVER_SUBNET", "BROWSER_NET"}  # set by homeserver.py's compose_env / root .env
+INJECTED_VARS = {"DOMAIN", "DATA_ROOT", "DATA_DIR", "MEDIA_DIR", "DOCKER_SOCKET", "HOMESERVER_SUBNET", "BROWSER_NET"}  # set by homeserver.py's compose_env / root .env
 
 
 def service_dirs() -> list[str]:
@@ -392,3 +392,20 @@ def test_browser_net_is_derived_from_the_subnet_and_validated():
     for bad in ("192.168.1.0/24", "fd00::/64"):
         with pytest.raises(SystemExit):
             hs.browser_net(bad)
+
+
+def test_every_homeserver_command_has_a_make_target():
+    # The Makefile is the front door (INSTALL.md): a homeserver.py command missing there is one nobody finds.
+    src = (REPO / "homeserver.py").read_text()
+    actions = re.search(r"if action not in \((.*?)\):", src, re.S).group(1)
+    env_actions = set(re.findall(r'"([a-z][a-z-]*)"', actions))               # up, down, ... (aliases -u/-d/-r skipped)
+    verbs = set(re.findall(r'argv\[0\] == "([a-z-]+)"', src))                     # gc, archive, paths, ...
+    verbs |= {re.findall(r'"([a-z-]+)"', m)[0] for m in re.findall(r"argv\[0\] in \(([^)]*)\)", src)}  # status (ps alias)
+    make = (REPO / "Makefile").read_text()
+    tier_actions = set(re.search(r"^TIER_ACTIONS := (.*)$", make, re.M).group(1).split())  # up-core, backup-min, ...
+    def check(cmd):
+        if cmd in env_actions:
+            assert re.search(rf"\$\(HS\) \$\$?\(ENV\) {cmd}\b", make) or cmd in tier_actions, f"homeserver.py '{cmd}' has no make target"
+        else:
+            assert re.search(rf"\$\(HS\) {cmd}\b", make), f"homeserver.py '{cmd}' has no make target"
+    each(sorted(env_actions | verbs), check)

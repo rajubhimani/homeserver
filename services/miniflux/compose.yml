@@ -3,8 +3,12 @@
 # see docs/services/shared-postgres.md.
 services:
   miniflux:
-    image: miniflux/miniflux:2.3.3
+    image: miniflux/miniflux:2.3.6
     container_name: miniflux
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     env_file: .env
     environment:

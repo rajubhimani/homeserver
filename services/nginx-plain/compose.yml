@@ -1,8 +1,12 @@
 services:
   nginx-plain:
-    image: nginx:1.31.7-alpine
+    image: nginx:1.31.11-alpine
     container_name: nginx-plain
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     env_file: .env
     environment:
       DOMAIN: ${DOMAIN}
@@ -11,6 +15,8 @@ services:
     volumes:
       - ./templates:/etc/nginx/templates:ro
       - ${DATA_ROOT}/certs:/etc/nginx/certs:ro
+      # First-run guard: hostnames held until their admin account exists (homeserver.py writes them)
+      - ${DATA_ROOT}/held:/etc/nginx/held:ro
       # Turns on the HTTPS listeners when the acme service has put a certificate in certs/
       - ./docker-entrypoint.d/30-enable-tls.sh:/docker-entrypoint.d/30-enable-tls.sh:ro
       - ./html/browser-hub:/usr/share/nginx/html/browser-hub:ro

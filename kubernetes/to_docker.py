@@ -18,7 +18,7 @@ database.
 What maps to what:
   vol-<svc>-data.tar.gz        -> service_data/data/<svc>/   (the cluster's one volume per service mirrors DATA_ROOT)
   vol-<svc>-<key>.tar.gz       -> Docker volume <svc>_<key>   (a claim with no such Docker volume is a host folder
-                                  there, e.g. Nextcloud's /mnt/seagate: skipped, its real folder is used directly)
+                                  there, e.g. Jellyfin's metadata cache: skipped, its real folder is used directly)
   a shared-DB app's dump       -> <svc>_shareddb_<db>_<ts>.dump|.sql   (homeserver.py restore loads it)
   an own-DB app's dump         -> loaded here into a fresh database in that app's own Postgres container
 Nothing is deleted: the old data stays in service_data/backup/ (Docker's own snapshots) and in the export.
@@ -221,12 +221,12 @@ def preserve_existing(hs, svc: str, ts: str) -> Path | None:
     """The restore replaces a service's data folder and volumes with the cluster's. Whatever is
     there now (normally Docker's own state from before the move) is first kept as a snapshot
     folder `pre-k8s-<ts>`, so nothing is replaced without a copy."""
-    folder = hs.SERVICE_DATA_ROOT / svc
+    folder = hs.data_root_for(svc)
     vols = [v for v in hs.BACKEND.volumes_for_project(svc)]
     has_dir = folder.is_dir() and any(folder.iterdir())
     if not has_dir and not vols:
         return None
-    dest = hs.BACKUP_ROOT / svc / f"pre-k8s-{ts}"
+    dest = hs.require_path("BACKUP_ROOT") / svc / f"pre-k8s-{ts}"
     dest.mkdir(parents=True, exist_ok=True)
     if has_dir and not hs.BACKEND.tar_dir_to(folder, dest, f"service_data_{ts}.tar.gz"):
         sys.exit(f"{svc}: could not preserve {folder}: nothing was replaced")
@@ -272,7 +272,7 @@ def main() -> int:
         if r.get("skip"):
             continue
         svc, plan, info = r["svc"], r["plan"], r["info"]
-        snap = hs.BACKUP_ROOT / svc / f"k8s-{ts}"
+        snap = hs.require_path("BACKUP_ROOT") / svc / f"k8s-{ts}"
         snap.mkdir(parents=True, exist_ok=True)
         for fname, dest in plan["files"]:
             target = snap / dest

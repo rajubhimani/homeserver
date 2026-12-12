@@ -5,8 +5,8 @@
 ---
 
 **Purpose:** Personal finance manager — income, expenses, budgets, accounts, recurring transactions.
-**Port:** `8102` (host) → `8080` (container) | **Data:** `service_data/data/firefly/` (app storage) + named volume `firefly-postgres-alpine` (DB) | **Requires:** Postgres | **Memory:** DB capped 384M in compose.yml; app: no hard limit set; measured idle ~141MB total (importer 59 + cron 2 + app 74 + db 6)
-**Pinned versions:** `fireflyiii/core:version-6.7.9` (6.7.8 → 6.7.9 on 2026-10-17, fixes the "Target class [hash] does not exist" error; before that 6.7.6 → 6.7.8 on 2026-10-11; 6.7.7 fixes a wrong running balance on transfers into a wallet-type account with a foreign-currency reference, issue 12433), `fireflyiii/data-importer:version-2.3.5` (bumped 2026-09-28 from 6.6.6 / 2.3.4). **6.7 is a full UI redesign**, and it runs DB upgrade steps automatically on first start (`upgrade:6xx-*` in the logs). It also has security fixes, including a possible MFA bypass. Two behaviour changes to know about: the rule engine's **expression engine is now off by default** — re-enable it under `/settings` if any rule uses expressions; and upstream lists a known issue where editing split transactions can display the splits out of order (the stored data isn't affected). OAuth tokens moved to their own page.
+**Port:** `8102` (host) → `8080` (container) | **Data:** `service_data/data/firefly/` (app storage) + named volume `firefly-postgres-alpine` (DB) | **Requires:** Postgres | **Memory:** capped in compose.yml (added 2026-11-08): `firefly-permissions` 64M, `firefly` 512M, `firefly-importer` 512M, `firefly-cron` 64M; DB capped 384M in compose.yml; measured idle ~141MB total (importer 59 + cron 2 + app 74 + db 6) 
+**Pinned versions:** `fireflyiii/core:version-6.7.15` (6.7.14 → 6.7.15 and data-importer 2.3.7 → 2.3.10 on 2026-12-10; importer 2.3.8 warns that re-importing a file can create duplicate transactions; 6.7.9 → 6.7.14 and data-importer 2.3.5 → 2.3.7 on 2026-11-29; 6.7.8 → 6.7.9 on 2026-10-17, fixes the "Target class [hash] does not exist" error; before that 6.7.6 → 6.7.8 on 2026-10-11; 6.7.7 fixes a wrong running balance on transfers into a wallet-type account with a foreign-currency reference, issue 12433), `fireflyiii/data-importer:version-2.3.5` (bumped 2026-09-28 from 6.6.6 / 2.3.4). **6.7 is a full UI redesign**, and it runs DB upgrade steps automatically on first start (`upgrade:6xx-*` in the logs). It also has security fixes, including a possible MFA bypass. Two behaviour changes to know about: the rule engine's **expression engine is now off by default** — re-enable it under `/settings` if any rule uses expressions; and upstream lists a known issue where editing split transactions can display the splits out of order (the stored data isn't affected). OAuth tokens moved to their own page.
 
 ## Setup
 
@@ -15,14 +15,13 @@ cp services/firefly/.env.example services/firefly/.env
 # APP_KEY: openssl rand -hex 16  (exactly 32 chars)
 # STATIC_CRON_TOKEN: openssl rand -hex 16  (exactly 32 chars)
 # set POSTGRES_PASSWORD and SITE_OWNER
-mkdir -p service_data/data/firefly/storage/{framework/{cache/data,sessions,views},logs,app/public,upload}
 uv run homeserver.py dev up firefly
 # One-time only — see "OAuth keys" below before ever re-running this
 docker exec -it firefly php artisan passport:install --force   # Docker
 podman exec -it firefly php artisan passport:install --force   # Podman
-# Keys are created as root — make them readable by www-data (PHP process)
-chmod 644 service_data/data/firefly/storage/oauth-private.key service_data/data/firefly/storage/oauth-public.key
 ```
+
+No manual `mkdir`/`chmod` needed: `firefly-permissions` creates the whole `storage/` tree and hands it to www-data (33), and `firefly` runs as www-data itself (no `user: "0:0"`), so everything it creates, oauth keys included, is writable by PHP-FPM. Running it as root used to leave `storage/logs` and `storage/framework/*` root-owned on a fresh start, and every page returned HTTP 500 (`Permission denied` on `storage/logs/ff3-cli-*.log`).
 
 **OAuth keys — do not re-run `passport:install --force` casually.** Keys are stored in `service_data/data/firefly/storage/` and persist across restarts, so the command above only needs to run once, on the very first start. **Running `--force` again rotates the keys and logs everyone out.**
 
@@ -83,17 +82,17 @@ docker logs firefly-db 2>&1 | grep "database system was"
 ```bash
 # 1. Copy the corrupted volume to a scratch volume and try pg_resetwal there
 docker volume create firefly-recovery-test
-docker run --rm -v firefly_firefly-postgres-alpine:/from:ro -v firefly-recovery-test:/to alpine:3.24.2 sh -c "cp -a /from/. /to/"
-docker run --rm -u 70:70 -v firefly-recovery-test:/var/lib/postgresql postgres:18.6-alpine pg_resetwal -f /var/lib/postgresql/18/docker
+docker run --rm -v firefly_firefly-postgres-alpine:/from:ro -v firefly-recovery-test:/to alpine:3.25.0 sh -c "cp -a /from/. /to/"
+docker run --rm -u 70:70 -v firefly-recovery-test:/var/lib/postgresql postgres:18.7-alpine pg_resetwal -f /var/lib/postgresql/18/docker
 
 # 2. Boot postgres against the scratch copy and verify with pg_dump — not just SELECT count(*),
 #    which can look fine while page-level corruption still exists
-docker run -d --name firefly-recovery-test -v firefly-recovery-test:/var/lib/postgresql -e POSTGRES_DB=firefly -e POSTGRES_USER=firefly -e POSTGRES_PASSWORD=test postgres:18.6-alpine
+docker run -d --name firefly-recovery-test -v firefly-recovery-test:/var/lib/postgresql -e POSTGRES_DB=firefly -e POSTGRES_USER=firefly -e POSTGRES_PASSWORD=test postgres:18.7-alpine
 docker exec firefly-recovery-test pg_dump -U firefly -d firefly -f /tmp/dump.sql && echo OK
 
 # 3. Only once that validates cleanly: back up the real volume, then apply the same fix to it
-docker run --rm -v firefly_firefly-postgres-alpine:/from:ro -v "$(pwd)/service_data/backup/firefly:/backup" alpine:3.24.2 sh -c "tar czf /backup/firefly-postgres-precorrupt.tar.gz -C /from ."
-docker run --rm -u 70:70 -v firefly_firefly-postgres-alpine:/var/lib/postgresql postgres:18.6-alpine pg_resetwal -f /var/lib/postgresql/18/docker
+docker run --rm -v firefly_firefly-postgres-alpine:/from:ro -v "$(pwd)/service_data/backup/firefly:/backup" alpine:3.25.0 sh -c "tar czf /backup/firefly-postgres-precorrupt.tar.gz -C /from ."
+docker run --rm -u 70:70 -v firefly_firefly-postgres-alpine:/var/lib/postgresql postgres:18.7-alpine pg_resetwal -f /var/lib/postgresql/18/docker
 
 # 4. Clean up the scratch volume/container
 docker rm -f firefly-recovery-test

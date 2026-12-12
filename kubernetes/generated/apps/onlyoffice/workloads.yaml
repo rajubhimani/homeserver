@@ -72,6 +72,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 14
+        resources:
+          requests:
+            memory: 4Gi
+          limits:
+            memory: 4Gi
         volumeMounts:
         - name: v-onlyoffice-data
           mountPath: /var/www/onlyoffice/Data
@@ -82,6 +87,9 @@ spec:
         - name: v-onlyoffice-data
           mountPath: /var/lib/onlyoffice
           subPath: lib
+        - name: v-onlyoffice-data
+          mountPath: /usr/share/fonts/truetype/custom
+          subPath: fonts
         securityContext:
           allowPrivilegeEscalation: false
       volumes:

@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Runs large language models locally and serves them over an API — the engine behind [Open WebUI](open-webui.md)'s chat interface.
-**Port:** `8110` (host, dev) → `11434` (container) | **Requires:** — | **Memory:** varies heavily by loaded model; idle (no model loaded) is small
+**Port:** `8110` (host, dev) → `11434` (container) | **Requires:** — | **Memory:** capped in compose.yml (added 2026-11-08): `ollama` 20G; varies heavily by loaded model; idle (no model loaded) is small 
 
 ## Setup
 
@@ -13,7 +13,22 @@
 uv run homeserver.py dev up ollama
 ```
 
-Downloaded models live at `MODELS_ROOT` in `.env`. The `.env.example` default is `service_data/cache/ollama`, but on this host it is set to `/home/raju/ollama-models` on the NVMe SSD, because `service_data/` sits on a spinning HDD and model load time is disk-bound (a special case for Ollama only). Either location is outside `service_data/data/` so multi-GB model files are never swept into a config-only backup snapshot.
+Downloaded models live at `MODELS_ROOT` in `.env`. The `.env.example` default is `service_data/cache/ollama`, but if `service_data/` sits on a spinning HDD, point it at an SSD instead (e.g. `~/ollama-models`): model load time is disk-bound (a special case for Ollama only). Either location is outside `service_data/data/` so multi-GB model files are never swept into a config-only backup snapshot.
+
+### Models (`make models-*`)
+
+`OLLAMA_PULL_MODELS` in `.env` is the list of models to download (space-separated tags, default `gemma3:4b llama3.1:8b qwen3:14b`). Only the Makefile reads it; Ollama ignores it. The container must be running.
+
+```bash
+make models-pull                    # download everything in OLLAMA_PULL_MODELS
+make models-pull m="phi4:14b"       # or just these
+make models-list                    # installed models;  make models-ps: loaded in RAM now
+make models-rm m="qwen3:14b"        # delete some
+make models-rm-all                  # delete every model (asks first)
+make models-update                  # re-pull every installed model (new builds of the same tag)
+```
+
+All 24 models were deleted on 2026-11-29 to free about 250 GB. Re-pull what you need with the commands above.
 
 ## Using it day to day
 
@@ -45,6 +60,10 @@ docker exec ollama ollama pull gemma4:e4b
 ```
 
 Only `*-partial*` files are removed. Completed blobs and manifests are untouched. Pull one model at a time, and let it finish before starting the next.
+
+## Context length: 16384 (2026-10-20)
+
+`.env` sets `OLLAMA_CONTEXT_LENGTH=16384`. Without it Ollama falls back to a 4096-token window on this host, so a longer prompt fails with `request (7478 tokens) exceeds the available context size (4096 tokens)`. Open WebUI sends no `num_ctx` unless you set one under Admin Settings, Models, Advanced Params, so the server value applies ([FAQ](https://github.com/ollama/ollama/blob/main/docs/faq.mdx)). A bigger window costs RAM for the KV cache, so raise it only as far as you need. Apply with `uv run homeserver.py dev restart ollama`, then check `docker exec ollama ollama ps` for the CONTEXT column.
 
 ## Memory: one model at a time (2026-10-18)
 

@@ -2,7 +2,7 @@
 
 A self-hosted personal cloud on your own hardware, run with Docker Compose. It replaces Google Drive and Photos, Netflix, password managers, Slack and dozens more, with individual logins for the family. Over 60 services live in one repo, each in its own folder under `services/`, and one script manages all of them.
 
-> The full guide, with the whole service list, is **[setup.md](setup.md)**. Every service has its own page under [`docs/services/`](docs/services/).
+> Installing from scratch: **[INSTALL.md](INSTALL.md)** (every step is a `make` command; `make help` lists them all). The full guide, with the whole service list, is **[setup.md](setup.md)**. Every service has its own page under [`docs/services/`](docs/services/).
 
 ## Quick start
 
@@ -21,7 +21,7 @@ uv run homeserver.py dev logs open-webui
 uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 ```
 
-`homeserver.py` is the only entrypoint (Python standard library only). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
+`homeserver.py` is the only entrypoint (Python standard library only). The `Makefile` wraps it in short single-purpose commands (`make up-core`, `make up s=nextcloud`, `make host-firewall`, `make models-pull`). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). `make setup` asks five questions (who, how you reach it, where data lives, what you want it to do, real email or not), writes every `.env` with passwords generated and starts your stack: [docs/18-guided-setup.md](docs/18-guided-setup.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
 
 ## How it is organised
 
@@ -39,7 +39,7 @@ uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 Tiers add up: `up core` also starts `min`. `up all` starts everything, and `down` snapshots running services before stopping them. [`services.json`](services.json) is the source of truth for tiers, categories and the landing page.
 
 - **Traffic:** Cloudflare terminates TLS and reaches the server through an outbound tunnel, so no inbound port is opened. nginx routes by hostname to containers on the `homeserver` Docker network.
-- **Data:** everything persistent lives under `service_data/` (gitignored): `data/` for config and state, `media/` for irreplaceable content, `cache/` for re-creatable files, `backup/` for snapshots. Databases use named Docker volumes.
+- **Data:** everything persistent lives where the root `.env` says, each set by you (nothing is guessed): `DATA_DIR` holds `data/` for config and state and `cache/` for re-creatable files, `MEDIA_DIR` the irreplaceable media, `BACKUP_ROOT` the snapshots. Databases use named Docker volumes.
 - **Config:** all per-deployment settings live in each service's `.env`, with `.env.example` as the template. Nothing is hardcoded in compose files.
 - **Versions:** every component runs its project's LTS line, or the newest supported release where none exists.
 

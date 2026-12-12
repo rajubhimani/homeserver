@@ -11,7 +11,7 @@ total resource usage" section; this folder is the runnable version of
 those same commands, parameterized by `docker/.env` instead of hand-edited
 every time.
 
-Separately, `host-boot-safety.sh` (run once with `sudo`) makes reboots safe for the stack — Docker waits for the data drives, `10.8.0.1` binds work before wg-easy is up, libvirt VMs and WireGuard clients keep forwarding past Docker's `FORWARD` DROP policy, a timer alerts via ntfy if a data drive is unmounted/read-only, and SATA link power management is kept at `max_performance` so the system SSD can't drop off the bus and freeze the host. Unrelated to the resource caps below; see [`docs/08-maintenance.md`](../docs/08-maintenance.md#boot-safety)'s "Boot safety" section.
+Separately, `host-boot-safety.sh` (run once with `sudo`, or through `make host-setup` / one item at a time with `make host-<item>`; `make host-check` shows what is applied) makes reboots safe for the stack — Docker waits for the data drives, `10.8.0.1` binds work before wg-easy is up, libvirt VMs and WireGuard clients keep forwarding past Docker's `FORWARD` DROP policy, a timer alerts via ntfy if a data drive is unmounted/read-only, and SATA link power management is kept at `max_performance` so the system SSD can't drop off the bus and freeze the host. Unrelated to the resource caps below; see [`docs/08-maintenance.md`](../docs/08-maintenance.md#boot-safety)'s "Boot safety" section.
 
 ## Setup
 
@@ -21,6 +21,8 @@ cp docker/.env.example docker/.env
 ```
 
 ## Usage
+
+Or through make: `make docker-limits-check`, `make docker-limits-apply`, `make docker-limits-status`.
 
 ```bash
 python docker/docker-limits.py check                 # show what would be applied — read-only, safe to run anytime

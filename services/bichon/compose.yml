@@ -1,7 +1,11 @@
 services:
   bichon:
-    image: rustmailer/bichon:2.1.0
+    image: rustmailer/bichon:2.4.8
     container_name: bichon
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     restart: unless-stopped
     env_file: .env
     environment:
@@ -14,8 +18,8 @@ services:
       # Named volume, not a service_data/ bind mount: Bichon's Tantivy index
       # + blob store + memdb must sit on a real local filesystem (upstream
       # warns network/odd filesystems corrupt the index), and service_data/
-      # can live on an NTFS/fuseblk drive on some hosts (here /mnt/media is;
-      # /mnt/mydata is ext4). 'down' still snapshots named volumes.
+      # can live on an NTFS/fuseblk drive on some hosts. 'down' still
+      # snapshots named volumes.
       - bichon-data:/data
     # Image's own HEALTHCHECK (curl /api/status) is inherited as-is.
     networks:
@@ -25,8 +29,12 @@ services:
   # (Bichon itself always creates it as the public default 'admin@bichon').
   # Idempotent — see init-admin.sh. Exits after running; not a service.
   bichon-init:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     container_name: bichon-init
+    deploy:
+      resources:
+        limits:
+          memory: 64M
     restart: "no"
     environment:
       BICHON_URL: http://bichon:15630

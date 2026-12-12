@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Self-hosted PaaS — deploy and manage *other* projects/services with a Vercel/Heroku-style workflow (git push to deploy, one-click databases, etc.).
-**Port:** `8132` (host) → `8080` (container); realtime websocket on `6001`/`6002` | **Data:** `service_data/data/coolify/` | **Requires:** Postgres, Valkey (Redis protocol, `valkey/valkey:9.1.2-alpine`) | **Memory:** DB capped 384M in compose.yml; other 5 containers: no hard limit set; measured idle ~470MB total across all 6 containers (coolify 324 + realtime 56 + proxy 28 + sentinel 27 + redis 8 + db 26)
+**Port:** `8132` (host) → `8080` (container); realtime websocket on `6001`/`6002` | **Data:** `service_data/data/coolify/` | **Requires:** Postgres, Valkey (Redis protocol, `valkey/valkey:9.2.2-alpine`) | **Memory:** capped in compose.yml (added 2026-11-08): `coolify-redis` 256M, `coolify-realtime` 256M, `coolify-permissions` 64M, `coolify` 1G; DB capped 384M in compose.yml; measured idle ~470MB total across all 6 containers (coolify 324 + realtime 56 + proxy 28 + sentinel 27 + redis 8 + db 26) 
 
 ## Conceptual overlap worth naming
 
@@ -43,7 +43,7 @@ that no stable tag existed at all), then
 appearing between bumps — that's just Coolify comparing its own
 baked-in version string against the latest tagged release, harmless.
 
-Currently pinned to `coollabsio/coolify:4.3.23` (real semver tag,
+Currently pinned to `coollabsio/coolify:4.7.10` (real semver tag,
 confirmed compatible — Coolify's own upgrade-path check treats
 `4.3.0 → 4.3.16` as a valid forward upgrade, not a downgrade, and this
 image previously ran as `edge` self-reporting version `4.3.0`).

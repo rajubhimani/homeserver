@@ -116,6 +116,14 @@ def occ(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return result
 
 
+def trust_internal_host(host: str) -> None:
+    """Add `host` to Nextcloud's trusted_domains if it isn't there (the next free index)."""
+    listed = occ("config:system:get", "trusted_domains", check=False).stdout.split()
+    if host in listed:
+        return
+    occ("config:system:set", "trusted_domains", str(len(listed)), "--value", host)
+
+
 def require_nextcloud_installed() -> None:
     result = subprocess.run(
         ["docker", "exec", "nextcloud", "curl", "-sf", "http://localhost/status.php"],
@@ -350,6 +358,19 @@ def main() -> int:
         occ("config:app:set", "onlyoffice", "DocumentServerUrl", "--value", f"https://onlyoffice.{domain}/")
         occ("config:app:set", "onlyoffice", "DocumentServerInternalUrl", "--value", "http://onlyoffice/")
         occ("config:app:set", "onlyoffice", "jwt_secret", "--value", onlyoffice_env["JWT_SECRET"])
+        # ONLYOFFICE fetches files and sends saves to Nextcloud over the internal network ("Server address for
+        # internal requests from ONLYOFFICE Docs"), not out through the tunnel and back: those round trips failed
+        # with Cloudflare 530s. Nextcloud must then accept the Host name "nextcloud" (only reachable on the
+        # internal Docker network; visitors come through nginx with the public domain).
+        trust_internal_host("nextcloud")
+        occ("config:app:set", "onlyoffice", "StorageUrl", "--value", "http://nextcloud/")
+        # Open more than the app's defaults (docx, xlsx, pptx, pdf) on click; without this Nextcloud downloads an
+        # .odt or .doc instead of opening it. OpenDocument files are editable too: ONLYOFFICE marks that
+        # "lossy-edit" (formatting only LibreOffice knows can be lost when saving).
+        occ("config:app:set", "onlyoffice", "defFormats", "--value", json.dumps(
+            {f: "true" for f in ("docx", "xlsx", "pptx", "pdf", "odt", "ods", "odp", "odg", "rtf", "doc", "xls", "ppt")}))
+        occ("config:app:set", "onlyoffice", "editFormats", "--value", json.dumps(
+            {f: "true" for f in ("odt", "ods", "odp", "txt", "csv")}))
     else:
         print("== Skipping ONLYOFFICE wiring (services/onlyoffice/.env not set up) ==")
 

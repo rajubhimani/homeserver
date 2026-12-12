@@ -1,0 +1,9 @@
+containers:
+  rocketchat-mongodb-init:
+    mounts:
+      /data/db:
+        skip: true
+        reason: "Compose mounts this only so the image's VOLUME isn't anonymous; a pod has no anonymous volumes, and the RWO claim would tie this Job to mongodb's node."
+      /data/configdb:
+        skip: true
+        reason: "Same as /data/db: only there to keep Compose from making an anonymous volume."

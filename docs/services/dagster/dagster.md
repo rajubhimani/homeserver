@@ -146,7 +146,7 @@ Separately from the per-run/per-step caps above, the 3 platform containers thems
 
 ## Managed-cloud parity
 
-The user code already runs as a separate code location (`dagster-user-code` gRPC server), the same model Dagster+ Hybrid uses. Since 2026-10-03 its image also carries `dagster-cloud==1.13.25`, matching `dagster`, which [Dagster+ requires in every code location](https://docs.dagster.io/deployment/dagster-plus/code-requirements). The same image can be pointed at a Dagster+ Hybrid agent unchanged ([10 — New Services](../../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). Instance settings (`webserver-daemon/dagster.yaml`: Postgres storage, Docker run launcher) stay in the webserver/daemon image. Dagster+ supplies its own, so nothing in user code depends on them. `definitions.py` has no hardcoded hosts.
+The user code already runs as a separate code location (`dagster-user-code` gRPC server), the same model Dagster+ Hybrid uses. Since 2026-10-03 its image also carries `dagster-cloud==1.13.32`, matching `dagster`, which [Dagster+ requires in every code location](https://docs.dagster.io/deployment/dagster-plus/code-requirements). The same image can be pointed at a Dagster+ Hybrid agent unchanged ([10 — New Services](../../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). Instance settings (`webserver-daemon/dagster.yaml`: Postgres storage, Docker run launcher) stay in the webserver/daemon image. Dagster+ supplies its own, so nothing in user code depends on them. `definitions.py` has no hardcoded hosts.
 
 ---
 

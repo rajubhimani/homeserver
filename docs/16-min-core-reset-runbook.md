@@ -88,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/louislam/uptime-kuma/2.5.5/docker/d
 curl -fsSL https://raw.githubusercontent.com/wg-easy/wg-easy/master/docker-compose.yml
 curl -fsSL https://raw.githubusercontent.com/firefly-iii/docker/main/docker-compose.yml
 curl -fsSL https://raw.githubusercontent.com/henrygd/beszel-docs/main/en/guide/healthchecks.md
-curl -fsSL https://raw.githubusercontent.com/plausible/analytics/v3.2.1/lib/plausible_web/router.ex | grep health
+curl -fsSL https://raw.githubusercontent.com/plausible/analytics/v3.2.2/lib/plausible_web/router.ex | grep health
 ```
 
 ### What changed
@@ -176,7 +176,7 @@ docker inspect <ctr> --format '{{range .State.Health.Log}}{{.Start}} rc={{.ExitC
 Before resetting Immich and Nextcloud, confirm their user files live outside what `reset` wipes. It never touches secondary roots:
 
 ```bash
-grep -E '^(UPLOAD_LOCATION|USER_DATA_ROOT|OS_ISO_ROOT)=' services/immich/.env services/nextcloud/.env   # on /mnt/media
+grep -E '^(UPLOAD_LOCATION|USER_DATA_ROOT|OS_ISO_ROOT)=' services/immich/.env services/nextcloud/.env   # paths on the media drive, if any
 grep -vE '^\s*#|^\s*$' services/nextcloud/hooks/before-starting/*                                      # no hook touches them
 ```
 
@@ -202,7 +202,7 @@ docker exec guacamole-db psql -h 127.0.0.1 -U $(e guacamole POSTGRES_USER) -d $(
 docker exec shared-postgres psql -U postgres -d plausible -tAc 'select count(*) from sites'   # Plausible's Postgres is on shared-postgres since 2026-10-06 (was plausible-db)
 docker exec plausible-events-db clickhouse-client -q 'select count() from plausible_events_db.events_v2'
 # vaultwarden (SQLite, read through a throwaway container)
-docker run --rm -v "$(readlink -f service_data)/data/vaultwarden/data:/d:ro" alpine:3.24.2 \
+docker run --rm -v "$(readlink -f service_data)/data/vaultwarden/data:/d:ro" alpine:3.25.0 \
   sh -c 'apk add -q sqlite >/dev/null; sqlite3 /d/db.sqlite3 "select count(*) from users; select count(*) from ciphers;"'
 # firefly / wg-easy / jellyfin
 docker exec firefly-db psql -h 127.0.0.1 -U $(e firefly POSTGRES_USER) -d $(e firefly POSTGRES_DB) -tAc 'select count(*) from transactions'

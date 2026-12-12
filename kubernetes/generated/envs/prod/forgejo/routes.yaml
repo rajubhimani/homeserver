@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - forgejo.prajnatech.in
+  - forgejo.yourdomain.com
   rules:
   - backendRefs:
     - name: forgejo

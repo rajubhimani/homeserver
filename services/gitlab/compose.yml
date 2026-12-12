@@ -1,6 +1,6 @@
 services:
   gitlab:
-    image: gitlab/gitlab-ce:19.4.1-ce.0
+    image: gitlab/gitlab-ce:19.5.10-ce.0
     container_name: gitlab
     restart: unless-stopped
     hostname: gitlab.${DOMAIN}
@@ -49,8 +49,12 @@ services:
       - homeserver
 
   gitlab-runner:
-    image: gitlab/gitlab-runner:v19.4.1
+    image: gitlab/gitlab-runner:v19.5.5
     container_name: gitlab-runner
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     profiles:
       - runner

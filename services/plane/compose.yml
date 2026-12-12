@@ -3,8 +3,12 @@
 # see docs/services/shared-postgres.md.
 services:
   plane-redis:
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: plane-redis
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     command: valkey-server --save "" --stop-writes-on-bgsave-error no
     volumes:
@@ -18,8 +22,12 @@ services:
       - homeserver
 
   plane-mq:
-    image: rabbitmq:4.3.6-alpine
+    image: rabbitmq:4.4.1-alpine
     container_name: plane-mq
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:
@@ -28,6 +36,8 @@ services:
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-plane}
     volumes:
       - plane-rabbitmq-alpine:/var/lib/rabbitmq
+      # permits transient_nonexcl_queues for Plane's Celery worker; see the file's comment
+      - ./rabbitmq/90-deprecated-features.conf:/etc/rabbitmq/conf.d/90-deprecated-features.conf:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
       interval: 15s
@@ -40,6 +50,10 @@ services:
   plane-minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: plane-minio
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     command: server /data --console-address ":9090"
@@ -57,8 +71,12 @@ services:
       - homeserver
 
   plane-migrator:
-    image: makeplane/plane-backend:v1.4.2
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-migrator
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: "no"
     command: ./bin/docker-entrypoint-migrator.sh
     env_file: .env
@@ -75,8 +93,12 @@ services:
       - homeserver
 
   plane-api:
-    image: makeplane/plane-backend:v1.4.2
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-api
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     command: ./bin/docker-entrypoint-api.sh
     env_file: .env
@@ -108,13 +130,18 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 300s  # first-run migrations take ~3 min on a slow CPU (the API waits for them); the 60s
+                           # used before marked it unhealthy just before it served (2026-12-11 re-test)
     networks:
       - homeserver
 
   plane-worker:
-    image: makeplane/plane-backend:v1.4.2
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-worker
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     restart: unless-stopped
     command: ./bin/docker-entrypoint-worker.sh
     env_file: .env
@@ -136,8 +163,12 @@ services:
       - homeserver
 
   plane-beat:
-    image: makeplane/plane-backend:v1.4.2
+    image: makeplane/plane-backend:v1.5.1
     container_name: plane-beat
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     command: ./bin/docker-entrypoint-beat.sh
     env_file: .env
@@ -155,8 +186,12 @@ services:
       - homeserver
 
   plane-web:
-    image: makeplane/plane-frontend:v1.4.2
+    image: makeplane/plane-frontend:v1.5.1
     container_name: plane-web
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     env_file: .env
     environment:
@@ -169,8 +204,12 @@ services:
       - homeserver
 
   plane-admin:
-    image: makeplane/plane-admin:v1.4.2
+    image: makeplane/plane-admin:v1.5.1
     container_name: plane-admin
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     env_file: .env
     environment:
@@ -185,8 +224,12 @@ services:
       - homeserver
 
   plane-space:
-    image: makeplane/plane-space:v1.4.2
+    image: makeplane/plane-space:v1.5.1
     container_name: plane-space
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     env_file: .env
     environment:
@@ -201,8 +244,12 @@ services:
       - homeserver
 
   plane-proxy:
-    image: makeplane/plane-proxy:v1.4.2
+    image: makeplane/plane-proxy:v1.5.1
     container_name: plane-proxy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     env_file: .env
     environment:

@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: trilium
-        image: triliumnext/trilium:v0.106.0
+        image: triliumnext/trilium:v0.108.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -71,6 +71,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-trilium-data
           mountPath: /home/node/trilium-data

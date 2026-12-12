@@ -42,7 +42,8 @@ def test_reset_snapshots_before_wiping_then_starts_blank(fake, cli):
     ts = snap.name.removeprefix("reset-backup-")
     assert f"{svc}_data_{ts}.tar.gz" in names and f"service_data_{ts}.tar.gz" in names
     assert f"{svc}_data" not in fake.volumes
-    assert not (hs.SERVICE_DATA_ROOT / svc).exists()
+    # Wiped; 'up' then recreates DATA_ROOT empty, as the host user, before compose.
+    assert not (hs.SERVICE_DATA_ROOT / svc / "keep.txt").exists()
     assert svc in fake.running, "reset must leave the service running, blank"
     assert not [e for e in fake.events if e[0].startswith("untar")], "start must be fresh, not auto-restored"
 
@@ -84,7 +85,8 @@ def test_reset_then_restore_brings_the_database_back(fake, cli):
     reset_snap = hs.list_reset_backups(app)[-1].name
     fake.events.clear()
     cli("prod", "restore", app, "--snapshot", reset_snap)
-    assert [e for e in fake.events if e[0] == "pg_restore"], "restore must load the database reset removed"
+    restored = [e[2][e[2].index("-d") + 1] for e in fake.events if e[0] == "pg_restore" and "-d" in e[2]]
+    assert db in restored, "restore must load the database reset removed"
 
 
 def test_reset_tier_touches_only_that_tier(fake, cli):

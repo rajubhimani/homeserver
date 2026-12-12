@@ -129,9 +129,9 @@ already gives it — no homeserver-side config needed.
 ### Image variant
 
 `services/open-webui/compose.yml` picks its image tag from `OPEN_WEBUI_IMAGE_TAG` in
-`services/open-webui/.env`, defaulting to `v0.12.3-slim` (no bundled local RAG/embeddings/Whisper/TTS
+`services/open-webui/.env`, defaulting to `v0.14.0-slim` (no bundled local RAG/embeddings/Whisper/TTS
 stack — smaller image, less runtime memory). When GPU passthrough lands and local RAG or
-voice features are wanted, change it to the standard tag (`v0.12.3`, no `-slim` suffix) and
+voice features are wanted, change it to the standard tag (`v0.14.0`, no `-slim` suffix) and
 run `uv run homeserver.py dev update open-webui` to pull and recreate. Chat history and
 settings carry over unchanged — the image swap doesn't touch `service_data/data/open-webui/`.
 
@@ -167,3 +167,7 @@ The `open-webui` block in `services/nginx-plain/templates/default.conf.template`
 ---
 
 [← New Services](../10-new-services.md) | [Home](../../setup.md)
+
+## Memory limits
+
+`compose.yml` caps these containers with `deploy.resources.limits.memory` (added 2026-11-08): `open-webui` 2G. Limits are sized from measured idle with headroom, or upstream's documented minimum where one exists; a backstop against one container exhausting host RAM — raise it if `docker inspect <name> --format '{{.State.OOMKilled}}'` shows true.

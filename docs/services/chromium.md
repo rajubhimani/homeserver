@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** A real Chromium browser running on the server, controlled remotely — part of the [Browser Hub](browser-hub.md), for reaching sites that specifically need Chrome/Chromium (DevTools, Chrome-only extensions or web apps) that Firefox can't cover.
-**Port:** `8146` (host, dev-only direct access) → `3000` (container) | **Public access:** `https://browser.${DOMAIN}/chromium/` via the [Browser Hub](browser-hub.md), not its own subdomain | **Data:** `service_data/data/chromium/config/` | **Requires:** nothing (single container, no DB) | **Memory:** no hard limit set; measured idle ~263MB
+**Port:** `8146` (host, dev-only direct access) → `3000` (container) | **Public access:** `https://browser.${DOMAIN}/chromium/` via the [Browser Hub](browser-hub.md), not its own subdomain | **Data:** `service_data/data/chromium/config/` | **Requires:** nothing (single container, no DB) | **Memory:** capped in compose.yml (added 2026-11-08): `chromium` 3G; measured idle ~263MB 
 
 ---
 
@@ -31,7 +31,7 @@ No separate client — the browser tab is the interface, and the session (bookma
 
 - Same `shm_size: "1gb"` requirement as Firefox — modern JS-heavy sites need it.
 - `CHROME_CLI` is the app-specific CLI-flags env var (not `CHROMIUM_CLI`) — matches upstream's own naming, left empty by default in `.env.example`'s "remaining env vars" block.
-- Health endpoint: the compose healthcheck is a plain unauthenticated `curl -f http://127.0.0.1:3000/` against container root — same as [Firefox](firefox.md#gotchas), verified returning `200`.
+- Health endpoint: the compose healthcheck requests the container's own `SUBFOLDER` path (`curl -fsS -o /dev/null http://127.0.0.1:3000$${SUBFOLDER:-/}`, i.e. `/chromium/`). linuxserver's selkies base "prefixes every route" with `SUBFOLDER`, so the root `/` is a 404. Until 2026-12-11 the check asked for `/` and kept every browser unhealthy; the live test found it. Verified inside a running container: `/` is 404, `/chrome/` is 200. The image ships no HEALTHCHECK of its own, so this is a local choice. Same for all ten browsers.
 
 ---
 

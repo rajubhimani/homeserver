@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: cloudflared
-        image: cloudflare/cloudflared:2026.10.1
+        image: cloudflare/cloudflared:2026.12.0
         args:
         - tunnel
         - --no-autoupdate
@@ -68,5 +68,10 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 5
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false

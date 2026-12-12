@@ -1,7 +1,11 @@
 services:
   beszel:
-    image: henrygd/beszel:0.21.0
+    image: henrygd/beszel:0.21.2
     container_name: beszel
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     environment:
       APP_URL: https://beszel.${DOMAIN}
@@ -33,17 +37,36 @@ services:
   beszel-agent:
     # :alpine variant (not the bare scratch image) because it ships smartctl,
     # needed for the S.M.A.R.T. panel — see docs/services/beszel.md
-    image: henrygd/beszel-agent:0.21.0-alpine
+    image: henrygd/beszel-agent:0.21.2-alpine
     container_name: beszel-agent
+    # Local choice (no upstream equivalent): upstream's same-host compose (beszel-docs
+    # en/guide/parts/hub-docker-instructions.md) starts the agent with placeholder KEY/TOKEN and has you fill them
+    # in from the hub's "Add System" dialog, then restart; until then its agent exits and restarts forever. Here
+    # it waits quietly until BESZEL_AGENT_KEY is set, then runs the image's own /agent unchanged.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$KEY" ]; then
+          echo "beszel-agent: waiting for BESZEL_AGENT_KEY in services/beszel/.env (from the hub: Add System)"
+          trap 'exit 0' TERM INT
+          while :; do sleep 3600 & wait $$!; done
+        fi
+        exec /agent
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     restart: unless-stopped
     network_mode: host
     # Disks for S.M.A.R.T. data. Stable /dev/disk/by-id sources mapped onto the
     # sdX names the agent scans, so a reboot reordering sdX on the host can't
     # swap which drive is which. Internal disks only — Docker refuses to start
     # the container if a source device is missing, so a removable USB drive
-    # would block the agent whenever it's unplugged.
+    # would block the agent whenever it's unplugged. Set BESZEL_SMART_DISK in
+    # .env (ls -l /dev/disk/by-id/); unset maps /dev/null, i.e. no S.M.A.R.T.
     devices:
-      - /dev/disk/by-id/ata-WD_Green_2.5_240GB_23410R801995:/dev/sda
+      - ${BESZEL_SMART_DISK:-/dev/null}:/dev/sda
     cap_add:
       - SYS_RAWIO # SATA S.M.A.R.T. via SG_IO (add SYS_ADMIN if an NVMe drive is ever added)
     depends_on:
@@ -77,7 +100,7 @@ services:
       # stats — blank reports every container
       EXCLUDE_CONTAINERS: ""
     healthcheck:
-      test: ["CMD", "/agent", "health"]
+      test: ["CMD-SHELL", "[ -z \"$$KEY\" ] || /agent health"]
       interval: 60s
       timeout: 5s
       retries: 5

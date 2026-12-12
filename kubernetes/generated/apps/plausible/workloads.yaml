@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plausible-env
@@ -41,7 +41,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-plausible-events-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -50,7 +50,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plausible
-        image: ghcr.io/plausible/community-edition:v3.2.1
+        image: ghcr.io/plausible/community-edition:v3.2.2
         args:
         - sh
         - -c
@@ -102,6 +102,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 9
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-plausible-plausible-data
           mountPath: /var/lib/plausible
@@ -146,7 +151,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: plausible-env
@@ -158,7 +163,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: plausible-events-db
-        image: clickhouse/clickhouse-server:26.8.15.10-alpine
+        image: clickhouse/clickhouse-server:26.8.60.11-alpine
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -201,6 +206,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 2
           failureThreshold: 35
+        resources:
+          requests:
+            memory: 3Gi
+          limits:
+            memory: 3Gi
         volumeMounts:
         - name: v-plausible-plausible-clickhouse-data-alpine
           mountPath: /var/lib/clickhouse
@@ -237,15 +247,15 @@ spec:
           items:
           - key: services-plausible-clickhouse-default-profile-low-
             path: services-plausible-clickhouse-default-profile-low-
-            mode: 493
+            mode: 420
           - key: services-plausible-clickhouse-ipv4-only-xml
             path: services-plausible-clickhouse-ipv4-only-xml
-            mode: 493
+            mode: 420
           - key: services-plausible-clickhouse-logs-xml
             path: services-plausible-clickhouse-logs-xml
-            mode: 493
+            mode: 420
           - key: services-plausible-clickhouse-low-resources-xml
             path: services-plausible-clickhouse-low-resources-xml
-            mode: 493
+            mode: 420
   strategy:
     type: Recreate

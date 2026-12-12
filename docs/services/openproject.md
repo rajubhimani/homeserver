@@ -47,6 +47,10 @@ OpenProject Mobile (beta, [Google Play](https://play.google.com/store/apps/detai
 
 `services/openproject/compose.yml`'s healthcheck hits `http://localhost:80/health_checks/default` — OpenProject's own built-in Rails health-check endpoint, returns 200 when the app and its bundled Postgres are both reachable.
 
+## Implementation note — cache store
+
+The all-in-one image uses memcached for the Rails cache (`OPENPROJECT_RAILS__CACHE__STORE=memcache` in its Dockerfile) and runs memcached itself. Don't set `file_store`: until 2026-12-11 `.env.example` did, wrongly labelled as the image default (it is the slim image's). On a fresh install the start script runs migrations as root and the seed as `app`, so the shared `/app/tmp/cache` became root-owned and the seed aborted on `Permission denied @ dir_s_mkdir - /app/tmp/cache/...`, until a restart chowned it.
+
 ## Implementation note — HTTPS behind Cloudflare
 
 `OPENPROJECT_HTTPS` must be `"true"` when running behind Cloudflare/any TLS-terminating proxy. This is OpenProject's own documented env var for telling Rails the connection is secure, independent of the `X-Forwarded-Proto` header the proxy sends. Leaving it `"false"` while the proxy claims `https` is contradictory and causes broken links/redirect issues.

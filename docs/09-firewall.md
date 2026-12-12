@@ -4,6 +4,8 @@
 
 ---
 
+**Commands:** `make firewall-status`, `make firewall-exposure` (ports published beyond loopback + public IPv6 addresses), `make firewall-open PORT=51820/udp` / `firewall-close`, `make firewall-allow-lan LAN=192.168.1.0/24`, and the lockdown itself `make host-firewall`. See [INSTALL.md](../INSTALL.md#5-firewall-commands).
+
 ## The one rule that matters
 
 **Default-deny inbound. Explicitly allow only the ports something actually needs open, from only the sources that need them.** Everything else in this doc is detail in service of that one rule.
@@ -107,7 +109,7 @@ This stack's answer is the dev/prod compose split described in the root `CLAUDE.
 
 **Cause:** Docker sets the host's `iptables` `FORWARD` chain policy to **DROP** (the `ip filter` table, `policy drop; ... DOCKER-USER, DOCKER-FORWARD`) and only whitelists its own bridges (`docker0`, `br-*`) in `DOCKER-FORWARD`. libvirt's own nftables table accepts the VM's traffic, but a forwarded packet has to be accepted by *every* forward hook on the host, so Docker's DROP wins — confirmed live, ~11k packets counted against the policy. The same chain also drops wg-easy **full-tunnel** traffic from `wg0` (wg-easy's own `FORWARD -i wg0 -j ACCEPT` rules land in the *legacy* iptables tables, not Docker's nft one, so they don't help). Docker re-asserts the DROP policy on every start, so a one-off manual fix is lost on the next Docker restart or reboot.
 
-**Fix (permanent, installed by `sudo bash docker/host-boot-safety.sh`, item 4):** `homeserver-docker-forward.service` runs after every Docker start (`PartOf=`/`WantedBy=docker.service`) and appends to `DOCKER-USER` — the one chain Docker never rewrites — for each of `virbr0` and `wg0` (`FORWARD_ALLOW_IFACES` in the script):
+**Fix (permanent, installed by `sudo bash docker/host-boot-safety.sh`, item 4):** `homeserver-docker-forward.service` runs after every Docker start (`PartOf=`/`WantedBy=docker.service`) and appends to `DOCKER-USER` — the one chain Docker never rewrites — for each interface in `HOST_FORWARD_IFACES` (root `.env`; default `virbr+ vboxnet+ vmnet+ lxdbr+ incusbr+ wg0`, i.e. every libvirt network, VirtualBox host-only, VMware, LXD, Incus and wg-easy; `+` is iptables' wildcard). Apply with `make host-docker-forward`:
 
 ```
 -i <if> -o docker0 -j RETURN     # to containers: hand back to Docker's own rules
@@ -126,13 +128,27 @@ systemctl status homeserver-docker-forward         # applied since last Docker s
 sudo /usr/local/bin/homeserver-docker-forward undo # remove the rules (until next Docker start)
 ```
 
-Adding another non-Docker interface that needs to route through this host (a second libvirt network, another VPN): add it to `FORWARD_ALLOW_IFACES` in `docker/host-boot-safety.sh` and re-run the script.
+Adding another non-Docker interface that needs to route through this host (a second libvirt network, another VPN): add it to `HOST_FORWARD_IFACES` in the root `.env` and re-run `make host-docker-forward`. VirtualBox's and QEMU's user-mode NAT need nothing: they use ordinary host sockets. The host firewall lockdown (`make host-firewall`) only limits inbound connections and doesn't affect VM or container internet access.
 
 ## Guacamole-style gateways: firewall by network path, not just by port
 
 If you use [Guacamole](services/guacamole.md) (or any similar browser-based remote-desktop gateway) to reach a VNC/RDP/SSH service running on the *same host* the gateway itself runs on, that target service still needs to be listening — but it does **not** need to be reachable from the WAN interface. Guacamole's `guacd` container reaches the host over the internal Docker bridge network, not through the host's real network interface at all. That means you can (and should) firewall the WAN-facing interface to reject that port entirely, while the Guacamole path keeps working untouched — the two are on genuinely different network paths, not just different "logical" access methods. Don't reason about this as "the port needs to be open because Guacamole needs it" — it needs to be open on the Docker bridge, not on the interface facing the internet.
 
-## Default-deny inbound: concrete commands
+## Default-deny inbound: `make host-firewall`
+
+`make host-firewall` does all of the below for you on whichever firewall the host runs (`docker/firewall.sh`), and `make host-revert-firewall` puts the rules back exactly as they were:
+
+| Firewall (picked by `HOST_FIREWALL=auto`, or forced) | What the lockdown does |
+| --- | --- |
+| **firewalld** (Fedora/RHEL; used when it is running) | The zone on the default-route interface loses any `1025-65535` allow and keeps its own services (ssh, ...); WireGuard's port and masquerade are added. Docker bridges stay in firewalld's `docker` zone (ACCEPT). |
+| **ufw** (Ubuntu/Debian, many Arch-based desktops; used when enabled) | `default deny incoming`; `HOST_FIREWALL_ALLOW` (default `22/tcp`) and `51820/udp` allowed; Docker's address pool `172.16.0.0/12` allowed so containers still reach the host; any `1025:65535` allow removed; ufw enabled. |
+| **nftables** (anything else with `nft`) | Its own table `inet homeserver_fw`, separate from Docker's: input policy drop; established traffic, loopback, ICMP/ICMPv6, DHCPv6, the Docker bridges, the VM bridges (`HOST_FORWARD_IFACES`), `HOST_FIREWALL_ALLOW` and `51820/udp` accepted. Loaded at boot by `homeserver-firewall.service` from `/etc/homeserver/firewall.nft`; `make firewall-open`/`firewall-allow-lan` add to `/etc/homeserver/firewall.d/`. If the distro's own `nftables.service` also has a drop policy, its rules apply too: a packet must pass both. |
+
+**Keep SSH open on a headless server:** `HOST_FIREWALL_ALLOW` (root `.env`) is the list of ports that stay open besides WireGuard, `22/tcp` by default. Removing SSH from it on a machine you reach over the network locks you out.
+
+`make host-wg0-zone` lets VPN clients through (`wg0`), and `make host-browser-lan-block` adds the remote-browser LAN rules on the same firewall. `make firewall-status` shows which one is in use.
+
+## Default-deny inbound: concrete commands (by hand)
 
 ### Fedora / RHEL (firewalld) — this host's setup, real before/after
 
@@ -145,7 +161,7 @@ FedoraWorkstation (default)
 ```
 This tells you which zone actually governs your real interface — `<your-zone>` in every command below is `FedoraWorkstation` on this host; yours may be named `public`, `home`, `FedoraServer`, etc.
 
-> **Scripted:** `sudo bash docker/host-boot-safety.sh` (item 9) applies all of this — zone auto-detected, idempotent, also enables masquerade for wg-easy. It exists because the hand-applied fix was lost in the 2026-10-04 reinstall. The commands below are what it runs.
+> **Scripted:** `make host-firewall` (= `sudo bash docker/host-boot-safety.sh --only firewall,docker-forward`, items 9 and 4) applies all of this, plus the VM/VPN forwarding fix from [Docker vs. VMs and the VPN](#docker-vs-vms-and-the-vpn) so locking the firewall down never leaves VMs without internet. Zone auto-detected, idempotent, also enables masquerade for wg-easy. It exists because the hand-applied fix was lost in the 2026-10-04 reinstall. The commands below are what it runs.
 
 ```bash
 # Remove the overly wide range (same shape as the case study's bug)
@@ -348,6 +364,7 @@ services:
 **Verified gotcha — this pattern needs `wg0` explicitly zoned, or it silently fails:** WireGuard's own `wg0` interface isn't automatically assigned to a firewalld zone (`firewall-cmd --get-zone-of-interface=wg0` prints `no zone` on a fresh setup). Left that way, decapsulated tunnel traffic destined for a locally-bound address like `10.8.0.1:8096` can fall through to whatever your default zone's restrictive policy is (e.g. the `51820/udp`-only rule from the case study above) and get silently dropped — the service itself will test fine from the host (`curl http://10.8.0.1:8096` succeeds locally) while a real connected client gets nothing, which looks identical to a client-side connectivity problem. Fix it once, explicitly:
 
 ```bash
+make host-wg0-zone      # host-boot-safety.sh item 13; or by hand:
 sudo firewall-cmd --zone=trusted --add-interface=wg0 --permanent
 sudo firewall-cmd --reload
 firewall-cmd --get-zone-of-interface=wg0   # should now print: trusted

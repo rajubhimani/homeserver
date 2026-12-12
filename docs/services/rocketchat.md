@@ -39,7 +39,7 @@ flowchart TD
 
 The oplog tail is why this needs a replica set at all — a standalone MongoDB has no oplog to tail, even for a single Rocket.Chat instance.
 
-**Two named volumes, not one** — MongoDB's official image declares `VOLUME` at both `/data/db` *and* `/data/configdb`; mounting only the first leaks an anonymous volume for the second on every container recreation (confirmed via `docker inspect`, same class of bug this stack's `homeserver-postgres` skill warns about for mismatched Postgres `VOLUME` paths). Both are named volumes here (`rocketchat-mongodb`, `rocketchat-mongodb-configdb`).
+**Two named volumes, not one** — MongoDB's official image declares `VOLUME` at both `/data/db` *and* `/data/configdb`; mounting only the first leaks an anonymous volume for the second on every container recreation (confirmed via `docker inspect`, same class of bug this stack's `homeserver-postgres` skill warns about for mismatched Postgres `VOLUME` paths). Both are named volumes here (`rocketchat-mongodb`, `rocketchat-mongodb-configdb`). The one-shot `mongodb-init` (the same image, used only for `mongosh`) mounts them too, as Rocket.Chat's own `compose.database.yml` does for its init container: without them each run left two anonymous volumes (found by the 2026-12-11 test). On Kubernetes `kubernetes/overrides/rocketchat.yaml` skips those two mounts, since a pod makes no anonymous volumes.
 
 File uploads (`/app/uploads`, also a declared `VOLUME` on the Rocket.Chat image itself) are bind-mounted under `DATA_ROOT/uploads` instead, following this stack's normal app-data convention.
 
@@ -84,10 +84,14 @@ NATS checks its own monitoring endpoint (`wget http://localhost:8222/healthz`, e
 
 ## Version line
 
-- **Rocket.Chat `8.5.3`**, the current **LTS** (supported to 2027-07-31, see [endoflife.date](https://endoflife.date/rocket-chat) and the [release life cycle](https://docs.rocket.chat/docs/releaselifecycle)). It moved from the non-LTS 8.8.1 on 2026-10-03 with a reset (the instance was empty).
-- **MongoDB `8.0.32-ubi8`**, MongoDB's long-supported yearly major (to Oct 2029). 8.1/8.2/8.3 are short rapid releases, and 8.2 reached EOL on 2026-07-31. Rocket.Chat 8.5.3's own release notes list `MongoDB: 8.0` under *Engine versions*. Upstream's `rocketchat-compose` still defaults to 8.2, so this is a deliberate departure, made per the LTS-always rule ([10 — New Services](../10-new-services.md#which-version-to-run-lts-always)).
-- **NATS `2.14.7-alpine`**. NATS supports only its two newest minor versions (2.15, 2.14), and the 2.11 that upstream's compose pins is EOL. 2.14 is the more mature supported line.
+- **Rocket.Chat `8.5.6`**, the current **LTS** (supported to 2027-07-31, see [endoflife.date](https://endoflife.date/rocket-chat) and the [release life cycle](https://docs.rocket.chat/docs/releaselifecycle)). It moved from the non-LTS 8.8.1 on 2026-10-03 with a reset (the instance was empty).
+- **MongoDB `8.0.40-ubi8`**, MongoDB's long-supported yearly major (to Oct 2029). 8.1/8.2/8.3 are short rapid releases, and 8.2 reached EOL on 2026-07-31. Rocket.Chat 8.5.3's own release notes list `MongoDB: 8.0` under *Engine versions*. Upstream's `rocketchat-compose` still defaults to 8.2, so this is a deliberate departure, made per the LTS-always rule ([10 — New Services](../10-new-services.md#which-version-to-run-lts-always)).
+- **NATS `2.14.10-alpine`**. NATS supports only its two newest minor versions (2.15, 2.14), and the 2.11 that upstream's compose pins is EOL. 2.14 is the more mature supported line.
 
 ---
 
 [← Services Reference](../11-services-reference.md) | [Home](../../setup.md)
+
+## Memory limits
+
+`compose.yml` caps these containers with `deploy.resources.limits.memory` (added 2026-11-08): `mongodb-fix-permission` 128M, `mongodb-init` 512M, `rocketchat-permissions` 64M. Limits are sized from measured idle with headroom, or upstream's documented minimum where one exists; a backstop against one container exhausting host RAM — raise it if `docker inspect <name> --format '{{.State.OOMKilled}}'` shows true.

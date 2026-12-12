@@ -222,12 +222,18 @@ def fake(tmp_path, monkeypatch):
     don't depend on this machine's secrets and match a fresh clone."""
     backend = FakeBackend()
     monkeypatch.setattr(hs, "BACKEND", backend)
+    monkeypatch.setattr(hs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(hs, "MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(hs, "SERVICE_DATA_ROOT", tmp_path / "data")
     monkeypatch.setattr(hs, "BACKUP_ROOT", tmp_path / "backup")
     monkeypatch.setattr(hs, "DB_DUMP_ROOT", tmp_path / "db_dump")
+    # Config backup reads the repo's git-ignored files (.env secrets): never this machine's real ones.
+    monkeypatch.setattr(hs, "CONFIG_ROOT", tmp_path / "repo")
     monkeypatch.setattr(hs, "ensure_wg_tunnel_ready", lambda service, env: None)
     monkeypatch.setattr(hs, "WG_TUNNEL", True)  # tests must not depend on this machine's root .env
     monkeypatch.setattr(hs, "check_data_mounts", lambda service: True)
+    # Lifecycle tests run on the real service folders, which have no .env here: the config check has its own tests.
+    monkeypatch.setattr(hs, "config_ready", lambda service, env: True)
     monkeypatch.setattr(hs.time, "sleep", lambda s: None)
     monkeypatch.setattr(subprocess, "run", _no_subprocess)
     monkeypatch.setattr(hs.subprocess, "run", _no_subprocess)

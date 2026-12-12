@@ -18,6 +18,10 @@ services:
   temporal-schema-setup:
     image: temporalio/admin-tools:${TEMPORAL_ADMINTOOLS_VERSION}
     container_name: temporal-schema-setup
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: "no"
     environment:
       SQL_PASSWORD: ${POSTGRES_PASSWORD}
@@ -105,6 +109,10 @@ services:
   temporal-create-namespace:
     image: temporalio/admin-tools:${TEMPORAL_ADMINTOOLS_VERSION}
     container_name: temporal-create-namespace
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: "no"
     environment:
       TEMPORAL_ADDRESS: temporal:7233
@@ -178,7 +186,7 @@ services:
   # their own resource-limited containers.
   temporal-worker:
     build: ./worker
-    image: homeserver/temporal-worker:1.34.0-envconfig
+    image: homeserver/temporal-worker:1.38.0-envconfig
     container_name: temporal-worker
     restart: unless-stopped
     deploy:

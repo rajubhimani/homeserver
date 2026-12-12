@@ -32,7 +32,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: invoiceshelf-env
@@ -44,7 +44,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: invoiceshelf
-        image: invoiceshelf/invoiceshelf:2.4.6
+        image: invoiceshelf/invoiceshelf:2.4.9
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -100,6 +100,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 9
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           runAsUser: 0
           runAsGroup: 0

@@ -54,7 +54,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -f http://127.0.0.1:3000/ || exit 1
+            - curl -fsS -o /dev/null http://127.0.0.1:3000${SUBFOLDER:-/} || exit 1
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 3
@@ -63,7 +63,7 @@ spec:
             command:
             - sh
             - -c
-            - curl -f http://127.0.0.1:3000/ || exit 1
+            - curl -fsS -o /dev/null http://127.0.0.1:3000${SUBFOLDER:-/} || exit 1
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 6
@@ -72,10 +72,15 @@ spec:
             command:
             - sh
             - -c
-            - curl -f http://127.0.0.1:3000/ || exit 1
+            - curl -fsS -o /dev/null http://127.0.0.1:3000${SUBFOLDER:-/} || exit 1
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 9
+        resources:
+          requests:
+            memory: 3Gi
+          limits:
+            memory: 3Gi
         volumeMounts:
         - name: v-brave-data
           mountPath: /config

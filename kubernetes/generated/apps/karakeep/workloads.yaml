@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-karakeep-meilisearch
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -39,7 +39,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: karakeep
-        image: ghcr.io/karakeep-app/karakeep:0.33.2
+        image: ghcr.io/karakeep-app/karakeep:0.36.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -86,6 +86,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-karakeep-data
           mountPath: /data
@@ -129,7 +134,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: karakeep-chrome
-        image: ghcr.io/karakeep-app/karakeep-chrome:151.0.7922.47-r1
+        image: ghcr.io/karakeep-app/karakeep-chrome:158.0.8127.88-r1
         args:
         - --disable-gpu
         - --disable-dev-shm-usage
@@ -139,6 +144,11 @@ spec:
         envFrom:
         - configMapRef:
             name: homeserver-root
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -172,7 +182,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: karakeep-meilisearch
-        image: getmeili/meilisearch:v1.41.0
+        image: getmeili/meilisearch:v1.55.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -206,6 +216,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-karakeep-karakeep-meilisearch
           mountPath: /meili_data

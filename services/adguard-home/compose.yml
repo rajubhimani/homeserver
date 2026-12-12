@@ -1,7 +1,11 @@
 services:
   adguard-home:
-    image: adguard/adguardhome:v0.107.79
+    image: adguard/adguardhome:v1.0.2
     container_name: adguard-home
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     volumes:
       - ${DATA_ROOT}/work:/opt/adguardhome/work
@@ -21,8 +25,12 @@ services:
   # the actual network attachment via the Docker API and reattaches it when
   # missing.
   adguard-watchdog:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: adguard-watchdog
+    deploy:
+      resources:
+        limits:
+          memory: 64M
     restart: unless-stopped
     # curlimages/curl drops to a non-root user by default, which can't reach the
     # Docker socket regardless of its host-side group ownership (varies between

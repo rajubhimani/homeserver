@@ -12,8 +12,8 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - invoice.prajnatech.in
-  - invoiceshelf.prajnatech.in
+  - invoice.yourdomain.com
+  - invoiceshelf.yourdomain.com
   rules:
   - backendRefs:
     - name: invoiceshelf

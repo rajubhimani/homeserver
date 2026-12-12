@@ -5,6 +5,10 @@ services:
   mongodb-fix-permission:
     image: docker.io/mongodb/mongodb-community-server:${MONGODB_VERSION}
     container_name: rocketchat-mongodb-fix-permission
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     restart: "no"
     user: "0"
     volumes:
@@ -57,7 +61,17 @@ services:
   mongodb-init:
     image: docker.io/mongodb/mongodb-community-server:${MONGODB_VERSION}
     container_name: rocketchat-mongodb-init
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: "no"
+    # The server image declares /data/db and /data/configdb as VOLUME, so this one-shot client got two anonymous
+    # volumes per run. Rocket.Chat's compose.database.yml mounts the data volume into its init container the same
+    # way; configdb is added so every VOLUME path is a named volume. Nothing here runs mongod.
+    volumes:
+      - rocketchat-mongodb:/data/db:rw
+      - rocketchat-mongodb-configdb:/data/configdb:rw
     depends_on:
       mongodb:
         condition: service_healthy
@@ -96,8 +110,12 @@ services:
   # uploads/ at startup -- but a real file/avatar upload would fail silently
   # against a root-owned dir left behind by a wipe/--fresh restart.
   rocketchat-permissions:
-    image: alpine:3.24.2
+    image: alpine:3.25.0
     container_name: rocketchat-permissions
+    deploy:
+      resources:
+        limits:
+          memory: 64M
     restart: "no"
     user: "0:0"
     volumes:

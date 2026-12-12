@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: paperless-env
@@ -40,17 +40,33 @@ spec:
         - until nc -z -w 2 "$DB_HOST" "$DB_PORT"; do echo "waiting for $DB_HOST:$DB_PORT"; sleep 2; done
         securityContext:
           allowPrivilegeEscalation: false
+      - name: wait-paperless-gotenberg
+        image: alpine:3.25.0
+        command:
+        - sh
+        - -c
+        - until nc -z -w 2 paperless-gotenberg 3000; do echo waiting for paperless-gotenberg:3000; sleep 2; done
+        securityContext:
+          allowPrivilegeEscalation: false
       - name: wait-paperless-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
         - until nc -z -w 2 paperless-redis 6379; do echo waiting for paperless-redis:6379; sleep 2; done
         securityContext:
           allowPrivilegeEscalation: false
+      - name: wait-paperless-tika
+        image: alpine:3.25.0
+        command:
+        - sh
+        - -c
+        - until nc -z -w 2 paperless-tika 9998; do echo waiting for paperless-tika:9998; sleep 2; done
+        securityContext:
+          allowPrivilegeEscalation: false
       containers:
       - name: paperless
-        image: ghcr.io/paperless-ngx/paperless-ngx:3.2.1
+        image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -85,6 +101,12 @@ spec:
           value: $(PAPERLESS_TASK_WORKERS)
         - name: PAPERLESS_THREADS_PER_WORKER
           value: $(PAPERLESS_THREADS_PER_WORKER)
+        - name: PAPERLESS_TIKA_ENABLED
+          value: '1'
+        - name: PAPERLESS_TIKA_ENDPOINT
+          value: http://paperless-tika:9998
+        - name: PAPERLESS_TIKA_GOTENBERG_ENDPOINT
+          value: http://paperless-gotenberg:3000
         - name: PAPERLESS_TIME_ZONE
           value: $(TZ)
         - name: PAPERLESS_URL
@@ -117,6 +139,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 30
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 2Gi
+          limits:
+            memory: 2Gi
         volumeMounts:
         - name: v-paperless-data
           mountPath: /paperless
@@ -153,6 +180,87 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  name: paperless-gotenberg
+  labels:
+    app.kubernetes.io/part-of: homeserver
+    homeserver/service: paperless
+    app.kubernetes.io/name: paperless-gotenberg
+  annotations:
+    secret.reloader.stakater.com/auto: 'true'
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: paperless-gotenberg
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: homeserver
+        homeserver/service: paperless
+        app.kubernetes.io/name: paperless-gotenberg
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: paperless-gotenberg
+        image: gotenberg/gotenberg:8.40.0
+        args:
+        - gotenberg
+        - --chromium-disable-javascript=true
+        - --chromium-allow-list=^file:///tmp/.*
+        envFrom:
+        - configMapRef:
+            name: homeserver-root
+        ports:
+        - containerPort: 3000
+        readinessProbe:
+          exec:
+            command:
+            - curl
+            - -fsS
+            - --max-time
+            - '5'
+            - http://localhost:3000/health
+          timeoutSeconds: 10
+          periodSeconds: 60
+          failureThreshold: 5
+        livenessProbe:
+          exec:
+            command:
+            - curl
+            - -fsS
+            - --max-time
+            - '5'
+            - http://localhost:3000/health
+          timeoutSeconds: 10
+          periodSeconds: 60
+          failureThreshold: 10
+        startupProbe:
+          exec:
+            command:
+            - curl
+            - -fsS
+            - --max-time
+            - '5'
+            - http://localhost:3000/health
+          timeoutSeconds: 10
+          periodSeconds: 10
+          failureThreshold: 8
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
   name: paperless-redis
   labels:
     app.kubernetes.io/part-of: homeserver
@@ -180,7 +288,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: paperless-redis
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - valkey-server
         - --save
@@ -208,5 +316,81 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 60
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: paperless-tika
+  labels:
+    app.kubernetes.io/part-of: homeserver
+    homeserver/service: paperless
+    app.kubernetes.io/name: paperless-tika
+  annotations:
+    secret.reloader.stakater.com/auto: 'true'
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: paperless-tika
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: homeserver
+        homeserver/service: paperless
+        app.kubernetes.io/name: paperless-tika
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: paperless-tika
+        image: apache/tika:3.4.0.0
+        envFrom:
+        - configMapRef:
+            name: homeserver-root
+        ports:
+        - containerPort: 9998
+        readinessProbe:
+          exec:
+            command:
+            - bash
+            - -c
+            - exec 3<>/dev/tcp/127.0.0.1/9998 && printf 'GET /tika HTTP/1.0\r\n\r\n' >&3 && grep -q 'Tika Server' <&3
+          timeoutSeconds: 10
+          periodSeconds: 60
+          failureThreshold: 5
+        livenessProbe:
+          exec:
+            command:
+            - bash
+            - -c
+            - exec 3<>/dev/tcp/127.0.0.1/9998 && printf 'GET /tika HTTP/1.0\r\n\r\n' >&3 && grep -q 'Tika Server' <&3
+          timeoutSeconds: 10
+          periodSeconds: 60
+          failureThreshold: 10
+        startupProbe:
+          exec:
+            command:
+            - bash
+            - -c
+            - exec 3<>/dev/tcp/127.0.0.1/9998 && printf 'GET /tika HTTP/1.0\r\n\r\n' >&3 && grep -q 'Tika Server' <&3
+          timeoutSeconds: 10
+          periodSeconds: 10
+          failureThreshold: 11
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false

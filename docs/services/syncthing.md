@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Peer-to-peer file sync between devices, no cloud required.
-**Port:** `8087` (host) → `8384` (container, web UI) — also publishes `22000/tcp`, `22000/udp`, `21027/udp` (device sync + LAN discovery) on all interfaces in both dev and prod, since peer connectivity needs to be reachable regardless of env | **Data:** `service_data/data/syncthing/data/` (your actual synced files — still Explorer-browsable) + named volume `syncthing-config` (Syncthing's own app settings, not your files — moved off the bind mount since nothing needs to browse it directly) | **Requires:** — | **Memory:** no hard limit set; measured idle ~25MB
+**Port:** `8087` (host) → `8384` (container, web UI) — also publishes `22000/tcp`, `22000/udp`, `21027/udp` (device sync + LAN discovery) on all interfaces in both dev and prod, since peer connectivity needs to be reachable regardless of env | **Data:** `service_data/data/syncthing/data/` (your actual synced files — still Explorer-browsable) + named volume `syncthing-config` (Syncthing's own app settings, not your files — moved off the bind mount since nothing needs to browse it directly) | **Requires:** — | **Memory:** capped in compose.yml (added 2026-11-08): `syncthing-permissions` 64M, `syncthing` 1G; measured idle ~25MB 
 
 ## Setup
 
@@ -46,7 +46,7 @@ Running the container doesn't sync anything by itself — Syncthing only talks t
 
 - No central server — pure peer-to-peer
 - **Health endpoint:** the compose healthcheck curls `http://localhost:8384/rest/noauth/health` inside the container every 30s — the one Syncthing REST route that needs no API key. Confirmed live against the running container (`docker exec syncthing curl -s http://localhost:8384/rest/noauth/health`): returns `{"status": "OK"}` with a 200.
-- **Pinned image:** `lscr.io/linuxserver/syncthing:2.1.5` — the web UI's menu structure described above (Actions → Show ID, Add Remote Device, Add Folder, Settings → GUI) matches this version's own [GUI documentation](https://docs.syncthing.net/v2.1.0/intro/gui) and its release notes; re-check if the pinned tag ever moves to a new major/minor.
+- **Pinned image:** `lscr.io/linuxserver/syncthing:2.2.0` — the web UI's menu structure described above (Actions → Show ID, Add Remote Device, Add Folder, Settings → GUI) matches this version's own [GUI documentation](https://docs.syncthing.net/v2.1.0/intro/gui) and its release notes; re-check if the pinned tag ever moves to a new major/minor. Moved to 2.2.0 on 2026-12-10; the menu names above are not re-checked against 2.2 yet (its versioned GUI page isn't published).
 - **Auto-upgrade disabled on purpose:** Syncthing's own config defaults to checking `https://upgrades.syncthing.net` every 12h (`autoUpgradeIntervalH` in its config) and would self-replace its binary inside the container if a newer release exists — silently drifting from this repo's pinned image tag. `compose.yml` sets `STNOUPGRADE: 1` to disable that; version bumps happen by bumping the image tag instead, per this repo's normal convention.
 - **Android app status verified via web research only** (searched the Syncthing community forum's own discontinuation announcement and current F-Droid/Google Play listings as of 2026-08-22) — nothing here was confirmed by actually installing a phone app in this sandbox.
 

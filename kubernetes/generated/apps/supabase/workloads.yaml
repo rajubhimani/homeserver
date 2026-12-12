@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -39,7 +39,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-auth
-        image: supabase/gotrue:v2.196.0
+        image: supabase/gotrue:v2.199.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -128,6 +128,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 5
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -216,6 +221,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 5
           failureThreshold: 20
+        resources:
+          requests:
+            memory: 2Gi
+          limits:
+            memory: 2Gi
         volumeMounts:
         - name: files
           mountPath: /docker-entrypoint-initdb.d/migrations/99-realtime.sql
@@ -264,22 +274,22 @@ spec:
           items:
           - key: services-supabase-volumes-db--supabase-sql
             path: services-supabase-volumes-db--supabase-sql
-            mode: 493
+            mode: 420
           - key: services-supabase-volumes-db-jwt-sql
             path: services-supabase-volumes-db-jwt-sql
             mode: 420
           - key: services-supabase-volumes-db-logs-sql
             path: services-supabase-volumes-db-logs-sql
-            mode: 493
+            mode: 420
           - key: services-supabase-volumes-db-pooler-sql
             path: services-supabase-volumes-db-pooler-sql
-            mode: 493
+            mode: 420
           - key: services-supabase-volumes-db-realtime-sql
             path: services-supabase-volumes-db-realtime-sql
-            mode: 493
+            mode: 420
           - key: services-supabase-volumes-db-roles-sql
             path: services-supabase-volumes-db-roles-sql
-            mode: 493
+            mode: 420
           - key: services-supabase-volumes-db-webhooks-sql
             path: services-supabase-volumes-db-webhooks-sql
             mode: 420
@@ -318,7 +328,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-studio
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -327,7 +337,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-envoy
-        image: envoyproxy/envoy:v1.39.1
+        image: envoyproxy/envoy:v1.39.6
         command:
         - /bin/sh
         - /docker-entrypoint.sh
@@ -375,6 +385,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         volumeMounts:
         - name: files
           mountPath: /etc/envoy/envoy.yaml
@@ -444,7 +459,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-envoy
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -453,7 +468,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-edge-functions
-        image: supabase/edge-runtime:v1.76.2
+        image: supabase/edge-runtime:v1.79.2
         args:
         - start
         - --user-worker-request-idle-timeout
@@ -504,6 +519,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 5
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: d-supabase-edge-functions-functions
           mountPath: /home/deno/functions
@@ -559,7 +579,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: supabase-imgproxy
-        image: darthsim/imgproxy:v3.31.4
+        image: ghcr.io/imgproxy/imgproxy:v4.0.25
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -571,12 +591,20 @@ spec:
               key: IMGPROXY_AUTO_WEBP
         - name: IMGPROXY_BIND
           value: :5001
+        - name: IMGPROXY_FORMAT_QUALITY
+          value: jpeg=80,avif=62,webp=80
+        - name: IMGPROXY_JPEG_PROGRESSIVE
+          value: 'true'
         - name: IMGPROXY_LOCAL_FILESYSTEM_ROOT
           value: /
+        - name: IMGPROXY_MAX_ANIMATION_FRAMES
+          value: '150'
+        - name: IMGPROXY_MAX_SRC_FILE_SIZE
+          value: '52428800'
         - name: IMGPROXY_MAX_SRC_RESOLUTION
           value: '16.8'
         - name: IMGPROXY_USE_ETAG
-          value: 'true'
+          value: 'false'
         livenessProbe:
           exec:
             command:
@@ -585,6 +613,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 5
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-supabase-data
           mountPath: /var/lib/storage
@@ -628,7 +661,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -637,7 +670,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-meta
-        image: supabase/postgres-meta:v0.99.0
+        image: supabase/postgres-meta:v0.100.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -678,6 +711,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -713,7 +751,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -722,7 +760,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-pooler
-        image: supabase/supavisor:2.9.12
+        image: supabase/supavisor:2.10.2
         args:
         - /bin/sh
         - -c
@@ -793,6 +831,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 13
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: files
           mountPath: /etc/pooler/pooler.exs
@@ -807,7 +850,7 @@ spec:
           items:
           - key: services-supabase-volumes-pooler-pooler-exs
             path: services-supabase-volumes-pooler-pooler-exs
-            mode: 493
+            mode: 420
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -839,7 +882,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -848,7 +891,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: realtime-dev-supabase-realtime
-        image: supabase/realtime:v2.134.10
+        image: supabase/realtime:v2.177.1
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -920,6 +963,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 4
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -953,7 +1001,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -962,7 +1010,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-rest
-        image: postgrest/postgrest:v14.17
+        image: postgrest/postgrest:v14.18
         args:
         - postgrest
         envFrom:
@@ -1009,6 +1057,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 5
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -1042,7 +1095,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -1051,7 +1104,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: supabase-storage
-        image: supabase/storage-api:v1.74.0
+        image: supabase/storage-api:v1.98.7
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -1127,6 +1180,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 5
           failureThreshold: 5
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-supabase-data
           mountPath: /var/lib/storage
@@ -1172,7 +1230,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: supabase-studio
-        image: supabase/studio:2026.09.07-sha-7996410
+        image: supabase/studio:2026.11.30-sha-2135b29
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -1256,6 +1314,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 5
           failureThreshold: 7
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-supabase-snippets
           mountPath: /app/snippets

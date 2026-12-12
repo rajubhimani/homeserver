@@ -6,6 +6,7 @@ self-contained/portable as that script, not dependent on it.
 
 from __future__ import annotations
 
+import re
 import json
 import shutil
 import subprocess
@@ -62,6 +63,18 @@ def confirm(prompt: str, assume_yes: bool) -> bool:
     return reply in ("y", "yes")
 
 
+def env_value(raw: str) -> str:
+    """A .env value the way Docker Compose reads it: inside the quotes when quoted, else up to a ' #'
+    comment. The Makefile's envget and kubernetes/generate.py follow the same rule (test_env_parsing.py),
+    so make, these scripts and the containers never see different values."""
+    v = raw.strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        if end > 0:
+            return v[1:end]
+    return re.split(r"\s+#", v, maxsplit=1)[0].rstrip()
+
+
 def load_env_file(path: Path) -> dict[str, str]:
     """Minimal KEY=VALUE .env parser — comments, blank lines, quoted values."""
     result: dict[str, str] = {}
@@ -73,9 +86,7 @@ def load_env_file(path: Path) -> dict[str, str]:
             continue
         key, _, val = line.partition("=")
         key, val = key.strip(), val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        result[key] = val
+        result[key] = env_value(val)
     return result
 
 

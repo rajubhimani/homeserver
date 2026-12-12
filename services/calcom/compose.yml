@@ -5,11 +5,18 @@ services:
   calcom:
     image: calcom/cal.com:v6.2.0
     container_name: calcom
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     restart: unless-stopped
     env_file: .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}
       DATABASE_DIRECT_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}
+      # Upstream's start.sh runs 'wait-for-it.sh ${DATABASE_HOST}' before migrating; unset, the wait was skipped
+      # ("you need to provide a host and port to test"). calcom/docker's .env.example sets it the same way.
+      DATABASE_HOST: ${DB_HOST}:${DB_PORT}
       NEXT_PUBLIC_WEBAPP_URL: https://calcom.${DOMAIN}
       NEXTAUTH_URL: https://calcom.${DOMAIN}
     healthcheck:

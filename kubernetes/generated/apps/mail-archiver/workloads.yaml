@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: mail-archiver-env
@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: mail-archiver
-        image: s1t5/mailarchiver:2609.1
+        image: s1t5/mailarchiver:2611.3
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -90,6 +90,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 9
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-mail-archiver-data
           mountPath: /app/DataProtection-Keys

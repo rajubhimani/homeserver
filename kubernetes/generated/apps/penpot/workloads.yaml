@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: penpot-env
@@ -41,7 +41,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: penpot-permissions
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -58,7 +58,7 @@ spec:
           mountPath: /penpot-assets
           subPath: assets
       - name: wait-penpot-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -67,7 +67,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: penpot-backend
-        image: penpotapp/backend:2.18.1
+        image: penpotapp/backend:2.20.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -118,6 +118,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 11
+        resources:
+          requests:
+            memory: 2Gi
+          limits:
+            memory: 2Gi
         volumeMounts:
         - name: v-penpot-data
           mountPath: /opt/data/assets
@@ -161,7 +166,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: penpot-env
@@ -172,7 +177,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-penpot-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -181,7 +186,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: penpot-exporter
-        image: penpotapp/exporter:2.18.1
+        image: penpotapp/exporter:2.20.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -194,6 +199,11 @@ spec:
           value: redis://$(CACHE_HOST):$(CACHE_PORT)/0
         - name: PENPOT_SECRET_KEY
           value: $(PENPOT_SECRET_KEY)
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -227,11 +237,16 @@ spec:
           type: RuntimeDefault
       containers:
       - name: penpot-frontend
-        image: penpotapp/frontend:2.18.1
+        image: penpotapp/frontend:2.20.0
         envFrom:
         - configMapRef:
             name: homeserver-root
         env:
+        - name: PENPOT_FLAGS
+          valueFrom:
+            secretKeyRef:
+              name: penpot-env
+              key: PENPOT_FLAGS
         - name: PENPOT_PUBLIC_URI
           value: https://penpot.$(DOMAIN)
         ports:
@@ -266,6 +281,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         volumeMounts:
         - name: v-penpot-data
           mountPath: /opt/data/assets
@@ -309,7 +329,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: penpot-redis
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - valkey-server
         - --maxmemory
@@ -337,5 +357,10 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false

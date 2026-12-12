@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: calcom-env
@@ -51,6 +51,8 @@ spec:
         env:
         - name: DATABASE_DIRECT_URL
           value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)
+        - name: DATABASE_HOST
+          value: $(DB_HOST):$(DB_PORT)
         - name: DATABASE_URL
           value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)
         - name: NEXTAUTH_URL
@@ -92,5 +94,10 @@ spec:
           timeoutSeconds: 15
           periodSeconds: 10
           failureThreshold: 9
+        resources:
+          requests:
+            memory: 2Gi
+          limits:
+            memory: 2Gi
         securityContext:
           allowPrivilegeEscalation: false

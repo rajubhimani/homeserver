@@ -3,6 +3,7 @@
 - [Home](/)
 
 - Setup Guide
+  - [Installation guide (make)](/INSTALL.md "Fresh machine to running stack, one make command per step, every host fix")
   - [01 — Prepare Data Drive](/docs/01-data-drive.md "Format the data drive, mount it, create the folder structure")
   - [02 — Docker + Shared Network](/docs/02-docker-network.md "Install Docker, create the homeserver bridge network")
   - [03 — Choose Access Method](/docs/03-access.md "Pick Cloudflare (public) or Tailscale (private) — only do one")
@@ -20,6 +21,7 @@
   - [13 — Auth Posture](/docs/13-auth-posture.md "Which services have real accounts, a shared password, or no login at all — and Authentik forward-auth candidacy")
   - [14 — Service Comparison](/docs/14-service-comparison.md "Overlapping apps grouped side by side with memory cost and version currency — what to prune")
   - [15 — Starting & Stopping Services](/docs/15-starting-services.md "Every way to start/stop services — up, tiers, groups, restart, update, precreate, restore, reset — and what happens automatically")
+  - [18 — Guided Setup and Your Stack](/docs/18-guided-setup.md "Five questions, every .env written, then setup, add, remove, start, stop and status for your own stack")
   - [Docker Cheatsheet](/docs/docker-cheatsheet.md "Images, containers, volumes, networks, cleanup commands")
   - [Docker Resource Limits](/docker/README.md "Cap the Docker daemon's total CPU, memory, and disk usage on the host")
 

@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-create-site
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - bash
         - -c
@@ -49,11 +49,13 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - nginx-entrypoint.sh
         envFrom:
@@ -107,15 +109,25 @@ spec:
           timeoutSeconds: 15
           periodSeconds: 10
           failureThreshold: 17
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -149,7 +161,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - bash
         - -c
@@ -164,11 +176,13 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-backend
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -201,15 +215,25 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 17
+        resources:
+          requests:
+            memory: 1536Mi
+          limits:
+            memory: 1536Mi
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -325,7 +349,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - bash
         - -c
@@ -340,11 +364,13 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-queue-long
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         args:
         - bench
         - worker
@@ -355,15 +381,25 @@ spec:
             name: homeserver-root
         - secretRef:
             name: erpnext-env
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -397,7 +433,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - bash
         - -c
@@ -412,11 +448,13 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-queue-short
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         args:
         - bench
         - worker
@@ -427,15 +465,25 @@ spec:
             name: homeserver-root
         - secretRef:
             name: erpnext-env
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -469,7 +517,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: erpnext-redis-cache
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -481,6 +529,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -514,7 +567,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: erpnext-redis-queue
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -526,6 +579,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-erpnext-erpnext-valkey-queue-data
           mountPath: /data
@@ -568,7 +626,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - bash
         - -c
@@ -583,11 +641,13 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-scheduler
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         args:
         - bench
         - schedule
@@ -596,15 +656,25 @@ spec:
             name: homeserver-root
         - secretRef:
             name: erpnext-env
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate
 ---
@@ -638,7 +708,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: erpnext-configurator
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         command:
         - bash
         - -c
@@ -653,11 +723,13 @@ spec:
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       containers:
       - name: erpnext-websocket
-        image: frappe/erpnext:v16.37.0
+        image: frappe/erpnext:v16.63.0
         args:
         - node
         - /home/frappe/frappe-bench/apps/frappe/socketio.js
@@ -676,14 +748,24 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 30
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         volumeMounts:
         - name: v-erpnext-erpnext-sites
           mountPath: /home/frappe/frappe-bench/sites
+        - name: v-erpnext-erpnext-logs
+          mountPath: /home/frappe/frappe-bench/logs
         securityContext:
           allowPrivilegeEscalation: false
       volumes:
       - name: v-erpnext-erpnext-sites
         persistentVolumeClaim:
           claimName: erpnext-erpnext-sites
+      - name: v-erpnext-erpnext-logs
+        persistentVolumeClaim:
+          claimName: erpnext-erpnext-logs
   strategy:
     type: Recreate

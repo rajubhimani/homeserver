@@ -20,6 +20,23 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  name: erpnext-erpnext-logs
+  labels:
+    app.kubernetes.io/part-of: homeserver
+    homeserver/service: erpnext
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: fast
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
   name: erpnext-erpnext-sites
   labels:
     app.kubernetes.io/part-of: homeserver

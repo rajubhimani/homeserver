@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Open-source issue tracker and project management.
-**Port:** `8100` (host) → `80` (container, `plane-proxy`) | **Data:** `service_data/data/plane/` | **Requires:** Postgres + Redis + RabbitMQ + MinIO, ~4GB RAM minimum / 8GB recommended per Plane's own docs (developers.plane.so) | **Memory:** database on `shared-postgres` (counted there); other 10 containers: no hard limit set; measured idle ~709MB total across all 11 containers — `plane-worker` (Celery, 8 prefork processes) is by far the heaviest single container at ~205MB idle, and the one most likely to grow further under real task load
+**Port:** `8100` (host) → `80` (container, `plane-proxy`) | **Data:** `service_data/data/plane/` | **Requires:** Postgres + Redis + RabbitMQ + MinIO, ~4GB RAM minimum / 8GB recommended per Plane's own docs (developers.plane.so) | **Memory:** capped in compose.yml (added 2026-11-08): `plane-redis` 512M, `plane-mq` 1G, `plane-minio` 1G, `plane-migrator` 1G, `plane-api` 1G, `plane-worker` 2G, `plane-beat` 512M, `plane-web` 512M, `plane-admin` 512M, `plane-space` 512M, `plane-proxy` 256M; database on `shared-postgres` (counted there); measured idle ~709MB total across all 11 containers — `plane-worker` (Celery, 8 prefork processes) is by far the heaviest single container at ~205MB idle, and the one most likely to grow further under real task load 
 
 **Database:** on the shared Postgres server ([shared-postgres](shared-postgres.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-postgres` before this service and creates its database and login from `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` in `services/plane/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
@@ -46,7 +46,7 @@ Routing everything through `plane-web` (as an early version of this setup did) s
 The official `Caddyfile` is the source of truth for this routing — extract it from the real proxy image:
 
 ```bash
-docker run --rm --entrypoint cat makeplane/plane-proxy:v1.4.2 /etc/caddy/Caddyfile
+docker run --rm --entrypoint cat makeplane/plane-proxy:v1.5.1 /etc/caddy/Caddyfile
 ```
 
 It 301-redirects `/god-mode` → `/god-mode/` and `/spaces` → `/spaces/`, then routes each to its own container on port 3000.
@@ -58,7 +58,10 @@ It 301-redirects `/god-mode` → `/god-mode/` and `/spaces` → `/spaces/`, then
 
 ## Operational notes
 
+- **RabbitMQ 4.4 and Plane's worker** (found in the live test on 2026-12-11). RabbitMQ 4.4 denies the deprecated `transient_nonexcl_queues` feature by default, and Plane's Celery worker declares exactly those queues: the worker looped on `Queue.declare: (541) INTERNAL_ERROR - Feature transient_nonexcl_queues is deprecated`, so no background job (emails, imports, webhooks) ran, though every healthcheck stayed green. Plane's own compose still pins RabbitMQ 3.13.6, its management-alpine image (on `master` and `preview`), and 3.13 is out of community support. This stack keeps the 4.x line instead and mounts `services/plane/rabbitmq/90-deprecated-features.conf`, which sets `deprecated_features.permit.transient_nonexcl_queues = true`: RabbitMQ's documented switch for a denied-by-default feature ([deprecated features](https://www.rabbitmq.com/docs/deprecated-features)). Drop the file once Plane's worker declares durable queues.
+- **RabbitMQ minor upgrades** (4.3 → 4.4 on 2026-12-10): RabbitMQ only starts a new minor when every stable feature flag of the old one is on. Before `make update s=plane` on an existing install: `docker exec plane-mq rabbitmqctl enable_feature_flag all`; run it again after. Zulip's RabbitMQ is the same ([zulip.md](zulip.md)).
 - **`plane-api` healthcheck:** `GET /` must return 200 (Plane Community Edition's documented health check, which returns `{"status": "OK"}`; the `/api/health/` family is Commercial Edition only), via Python's `urllib`. `plane-web`, `plane-admin` and `plane-space` use their images' built-in checks. `plane-worker` and `plane-beat` have no listener, so no check (2026-10-02).
+- `plane-api` has `start_period: 300s`: on a fresh install it waits for the migrator, about 3 minutes on a slow CPU, and with 60s the 2026-12-11 re-test saw it marked unhealthy just before it started serving. Upstream's compose has no healthcheck on the API; ours uses Plane's documented `GET /`.
 - `plane-mq` (RabbitMQ) needs `start_period: 90s` on its healthcheck — a fresh vhost/mnesia init can take >30s, especially on a loaded host, and the default was too tight
 - After editing `plane/Caddyfile`, run `docker restart plane-proxy` — compose only recreates a container when the *service definition* changes, not when a bind-mounted file's contents change, so editing the Caddyfile alone does **not** reload the proxy
 

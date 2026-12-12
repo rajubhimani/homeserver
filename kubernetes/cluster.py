@@ -149,8 +149,8 @@ def cmd_create(_a) -> None:
 def host_mounts() -> list[tuple[str, str, bool]]:
     """[(node path, host path, read-only)] from every ported service's
     overrides; the host path is the .env value Compose uses. Read-only into
-    the node only if every container mounting it is :ro in Compose (e.g.
-    nextcloud writes OS_ISO_ROOT, nextcloud-cron only reads it)."""
+    the node only if every container mounting it is :ro in Compose (one
+    container writing makes the node mount writable)."""
     out: dict[str, tuple[str, bool]] = {}
     for svc in load_scope().get("ported") or []:
         compose = load_compose(svc)["services"]
@@ -177,13 +177,23 @@ def node_ports() -> list[tuple[int, str]]:
     return sorted(out)
 
 
+def hs():
+    """homeserver.py, imported on first use: one place decides where data lives (DATA_DIR, MEDIA_DIR, BACKUP_ROOT)."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    import homeserver
+    return homeserver
+
+
 def host_path(svc: str, key: str) -> str:
-    """A path from services/<svc>/.env, resolved like Compose does (relative
-    to the service folder)."""
-    val = load_env(REPO / "services" / svc / ".env").get(key, "")
-    if not val:
+    """A path setting from services/<svc>/.env, resolved the way homeserver.py hands it to Compose
+    (defaults follow DATA_DIR/MEDIA_DIR in the root .env, which must be set)."""
+    hs().require_path("DATA_DIR")
+    hs().require_path("MEDIA_DIR")
+    p = hs().service_path(svc, key)
+    if p is None:
         sys.exit(f"{svc}: {key} isn't set in services/{svc}/.env")
-    return str((REPO / "services" / svc / val).resolve())
+    return str(p.resolve())
 
 
 def cmd_bootstrap(a) -> None:
@@ -405,7 +415,7 @@ def apply_started(svc: str, env: str) -> None:
 def snapshot_dir(svc: str, ts: str | None) -> Path | None:
     """The service's newest regular Compose snapshot (timestamp-named folders
     only, as homeserver.py's restore picks them), or the one asked for."""
-    root = REPO / "service_data/backup" / svc
+    root = hs().require_path("BACKUP_ROOT") / svc
     snaps = sorted(d.name for d in root.glob("*") if d.is_dir() and d.name[:8].isdigit()) if root.is_dir() else []
     if ts:
         if ts not in snaps and not (root / ts).is_dir():
@@ -645,7 +655,7 @@ def import_volume(svc: str, vol_tar: Path) -> None:
 
 
 def export_root() -> Path:
-    return Path(os.path.expanduser(cfg().get("K8S_EXPORT_PATH", "/mnt/mydata/k8s-data/export")))
+    return Path(os.path.expanduser(cfg().get("K8S_EXPORT_PATH", "~/k8s-data/export")))
 
 
 def service_dbs(svc: str) -> list[dict]:
@@ -1099,7 +1109,8 @@ def cmd_verify(a) -> None:
     urls = [m["url"] for m in k8s_monitors.plan(a.env, run=run_set) if m["kind"] == "http" and m["active"]] if a.env == "prod" else []
     policy = subprocess.run(["docker", "inspect", f"{cfg()['K8S_CLUSTER_NAME']}-control-plane", "--format",
                              "{{.HostConfig.RestartPolicy.Name}}"], capture_output=True, text=True).stdout.strip()
-    host = {**verify.host_checks(), **verify.restart_check(policy)}
+    disks = tuple(cfg().get(k, "") for k in ("K8S_FAST_PATH", "K8S_BULK_PATH", "K8S_BACKUP_PATH", "K8S_IMAGES_PATH"))
+    host = {**verify.host_checks(disks=tuple(d for d in disks if d)), **verify.restart_check(policy)}
     results = verify.verify_checks(run_set, set(load_scope().get("ported") or []), kg, http, tunnel_ready, urls,
                                    host=host)
     print(verify.render(results))

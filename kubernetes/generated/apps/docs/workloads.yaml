@@ -23,7 +23,7 @@ spec:
         homeserver/service: docs
         app.kubernetes.io/name: docs
       annotations:
-        homeserver/config-sha256: a1a6e514d1512751559dd8adc714b2c79326f1d36b0805ec8666657c21f7c69f
+        homeserver/config-sha256: 745d9ffbb12be95ac808401fb89b9f2f8436659a4a36f93d0fcdfbae2411ee56
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -47,7 +47,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: docs
-        image: nginx:1.31.7-alpine
+        image: nginx:1.31.11-alpine
         command:
         - /entrypoint.sh
         envFrom:
@@ -84,6 +84,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 128Mi
+          limits:
+            memory: 128Mi
         volumeMounts:
         - name: files
           mountPath: /template/index.html
@@ -136,7 +141,7 @@ spec:
             mode: 420
           - key: services-docs-nginx-conf
             path: services-docs-nginx-conf
-            mode: 493
+            mode: 420
           - key: setup-md
             path: setup-md
             mode: 493

@@ -1,5 +1,5 @@
 x-erpnext-image: &erpnext_image
-  image: frappe/erpnext:${ERPNEXT_VERSION:-v16.37.0}
+  image: frappe/erpnext:${ERPNEXT_VERSION:-v16.63.0}
   restart: unless-stopped
 
 x-depends-on-configurator: &depends_on_configurator
@@ -12,6 +12,7 @@ x-bench-defaults: &bench_defaults
   env_file: .env
   volumes:
     - erpnext-sites:/home/frappe/frappe-bench/sites
+    - erpnext-logs:/home/frappe/frappe-bench/logs
   networks:
     - homeserver
 
@@ -46,8 +47,12 @@ services:
   erpnext-redis-cache:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: erpnext-redis-cache
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
@@ -60,8 +65,12 @@ services:
   erpnext-redis-queue:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: erpnext-redis-queue
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     volumes:
       - erpnext-valkey-queue-data:/data
@@ -80,6 +89,10 @@ services:
   erpnext-configurator:
     <<: *erpnext_image
     container_name: erpnext-configurator
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: on-failure
     env_file: .env
     entrypoint:
@@ -98,6 +111,7 @@ services:
         bench set-config -g chromium_path /usr/bin/chromium-headless-shell;
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
+      - erpnext-logs:/home/frappe/frappe-bench/logs
     depends_on:
       erpnext-db:
         condition: service_healthy
@@ -107,6 +121,10 @@ services:
   erpnext-backend:
     <<: *bench_defaults
     container_name: erpnext-backend
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
     environment:
       GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
@@ -123,6 +141,10 @@ services:
   erpnext-websocket:
     <<: *bench_defaults
     container_name: erpnext-websocket
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     command:
       - node
       - /home/frappe/frappe-bench/apps/frappe/socketio.js
@@ -135,16 +157,28 @@ services:
   erpnext-queue-short:
     <<: *bench_defaults
     container_name: erpnext-queue-short
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     command: bench worker --queue short,default
 
   erpnext-queue-long:
     <<: *bench_defaults
     container_name: erpnext-queue-long
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     command: bench worker --queue long,default,short
 
   erpnext-scheduler:
     <<: *bench_defaults
     container_name: erpnext-scheduler
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     command: bench schedule
 
   # One-shot: creates the site on a fresh install, so ERPNext comes up usable
@@ -160,6 +194,10 @@ services:
   erpnext-create-site:
     <<: *erpnext_image
     container_name: erpnext-create-site
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: "no"
     env_file: .env
     entrypoint:
@@ -177,6 +215,7 @@ services:
         fi
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
+      - erpnext-logs:/home/frappe/frappe-bench/logs
     depends_on:
       erpnext-configurator:
         condition: service_completed_successfully
@@ -192,6 +231,10 @@ services:
   erpnext:
     <<: *erpnext_image
     container_name: erpnext
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     env_file: .env
     entrypoint:
       - nginx-entrypoint.sh
@@ -206,6 +249,7 @@ services:
       CLIENT_MAX_BODY_SIZE: 50m
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
+      - erpnext-logs:/home/frappe/frappe-bench/logs
     # Starts only once the site exists, so its /api/method/ping check never
     # runs against a site-less fresh install (that's what showed this
     # container "unhealthy" after the 2026-10-02 reset).
@@ -227,6 +271,9 @@ services:
 
 volumes:
   erpnext-sites:
+  # The image declares sites and logs as VOLUME; frappe_docker's pwd.yml names both. Without this every
+  # container left an anonymous logs volume (found by the 2026-12-11 test).
+  erpnext-logs:
   erpnext-db-data:
   erpnext-valkey-queue-data:
 

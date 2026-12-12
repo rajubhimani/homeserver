@@ -1,8 +1,12 @@
 services:
   ollama:
-    image: ollama/ollama:0.40.6
+    image: ollama/ollama:0.40.21
     container_name: ollama
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 20G
     env_file: .env
     volumes:
       - ${MODELS_ROOT}:/root/.ollama

@@ -3,8 +3,12 @@
 # see docs/services/shared-postgres.md.
 services:
   mealie:
-    image: ghcr.io/mealie-recipes/mealie:v3.28.0
+    image: ghcr.io/mealie-recipes/mealie:v3.32.0
     container_name: mealie
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:

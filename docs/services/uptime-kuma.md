@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Monitor services and alert when something goes down.
-**Port:** `3001` (host) → `3001` (container) | **Data:** `service_data/data/uptime-kuma/` | **Requires:** MariaDB (bundled `uptime-kuma-db` container), Docker socket (`${DOCKER_SOCKET}`, read-only — same mount pattern this stack already uses for Portainer/Dozzle/Dockge — used for Docker Container monitors) | **Memory:** no hard limit set on the app; measured idle ~56MB — `uptime-kuma-db` capped at 384M
+**Port:** `3001` (host) → `3001` (container) | **Data:** `service_data/data/uptime-kuma/` | **Requires:** MariaDB (bundled `uptime-kuma-db` container), Docker socket (`${DOCKER_SOCKET}`, read-only — same mount pattern this stack already uses for Portainer/Dozzle/Dockge — used for Docker Container monitors) | **Memory:** capped in compose.yml (added 2026-11-08): `uptime-kuma` 512M; measured idle ~56MB — `uptime-kuma-db` capped at 384M 
 
 ## Setup
 
@@ -116,7 +116,7 @@ Uses external MariaDB (`uptime-kuma-db`, own container in this service's compose
 
 ## On Kubernetes
 
-Generated from this compose file. `uptime-kuma-db` becomes a mariadb-operator `MariaDB` on the same `mariadb:12.3.3` image, which is also the operator's default. The Docker socket mount is left out: only the "Docker container" monitor type needs it, and HTTP/TCP monitors work unchanged. Its startup probe is 15 minutes (the operator's default kills a slow first initialisation), then the image's own `HEALTHCHECK`. Guide: [docs/17](../17-docker-to-kubernetes.md).
+Generated from this compose file. `uptime-kuma-db` becomes a mariadb-operator `MariaDB` on the same `mariadb:12.3.4` image, which is also the operator's default. The Docker socket mount is left out: only the "Docker container" monitor type needs it, and HTTP/TCP monitors work unchanged. Its startup probe is 15 minutes (the operator's default kills a slow first initialisation), then the image's own `HEALTHCHECK`. Guide: [docs/17](../17-docker-to-kubernetes.md).
 
 **Monitors on Kubernetes (`--k8s`).** The 187 Docker Container monitors all read the Docker socket, which a pod doesn't have, so after the move every one reported `connect ENOENT /var/run/docker.sock` (2026-10-05). Replace them:
 

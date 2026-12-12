@@ -30,12 +30,15 @@ spec:
           type: RuntimeDefault
       containers:
       - name: immich-ml
-        image: ghcr.io/immich-app/immich-machine-learning:v3.3.3
+        image: ghcr.io/immich-app/immich-machine-learning:v3.4.2
         envFrom:
         - configMapRef:
             name: homeserver-root
         - secretRef:
             name: immich-env
+        env:
+        - name: MACHINE_LEARNING_MODEL_REVISION
+          value: v2
         livenessProbe:
           exec:
             command:
@@ -45,6 +48,11 @@ spec:
           timeoutSeconds: 30
           periodSeconds: 30
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 4Gi
+          limits:
+            memory: 4Gi
         volumeMounts:
         - name: v-immich-immich-model-cache
           mountPath: /cache
@@ -87,7 +95,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: immich-redis
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - valkey-server
         - --save
@@ -123,6 +131,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 2
           failureThreshold: 35
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -158,7 +171,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-immich-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -166,7 +179,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-immich-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -175,7 +188,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: immich-server
-        image: ghcr.io/immich-app/immich-server:v3.3.3
+        image: ghcr.io/immich-app/immich-server:v3.4.2
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -218,6 +231,11 @@ spec:
           timeoutSeconds: 30
           periodSeconds: 30
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 2Gi
+          limits:
+            memory: 2Gi
         volumeMounts:
         - name: v-immich-host-immich-upload
           mountPath: /usr/src/app/upload

@@ -1,14 +1,18 @@
 services:
   open-webui:
-    image: ghcr.io/open-webui/open-webui:${OPEN_WEBUI_IMAGE_TAG:-v0.12.3-slim}
+    image: ghcr.io/open-webui/open-webui:${OPEN_WEBUI_IMAGE_TAG:-v0.14.0-slim}
     container_name: open-webui
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     env_file: .env
     environment:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
       ENABLE_SIGNUP: ${ENABLE_SIGNUP:-false}
       WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
-      TERMINAL_SERVER_CONNECTIONS: '[{"id":"open-terminal","name":"Open Terminal","url":"${OPEN_TERMINAL_URL}","auth_type":"bearer","key":"${OPEN_TERMINAL_API_KEY}","enabled":true,"config":{"access_grants":[]}}]'
+      MACHINE_CONNECTIONS: '[{"id":"open-terminal","name":"Open Terminal","url":"${OPEN_TERMINAL_URL}","auth_type":"bearer","key":"${OPEN_TERMINAL_API_KEY}","enabled":true,"config":{"access_grants":[]}}]'
     volumes:
       - ${DATA_ROOT}/data:/app/backend/data
       - ${MODELS_ROOT}:/app/backend/data/cache
@@ -26,7 +30,7 @@ services:
   # Code-execution sandbox for Open WebUI. Deliberately NOT env_file: .env: the model has a shell
   # in this container, so it gets only the OPEN_TERMINAL_* values below, never WEBUI_SECRET_KEY.
   open-terminal:
-    image: ghcr.io/open-webui/open-terminal:${OPEN_TERMINAL_IMAGE_TAG:-0.14.1}
+    image: ghcr.io/open-webui/open-terminal:${OPEN_TERMINAL_IMAGE_TAG:-0.19.0}
     container_name: open-terminal
     restart: unless-stopped
     # Upstream's security guide: cap CPU and memory so a runaway process cannot take the host down.

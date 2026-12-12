@@ -5,7 +5,9 @@
 ---
 
 **Purpose:** Network-wide DNS-level ad/tracker blocking for every device on the LAN.
-**Port:** `8123` (web UI, host) → `3000` (container); `53` (DNS, LAN-wide, both tcp+udp) | **Data:** `service_data/data/adguard-home/` | **Requires:** nothing | **Memory:** no hard limit set; measured idle ~57MB
+**Port:** `8123` (web UI, host) → `3000` (container); `53` (DNS, LAN-wide, both tcp+udp) | **Data:** `service_data/data/adguard-home/` | **Requires:** nothing | **Memory:** capped in compose.yml (added 2026-11-08): `adguard-home` 512M, `adguard-watchdog` 64M; measured idle ~57MB 
+
+**Pinned version:** `adguard/adguardhome:v1.0.2` (2026-12-10, a security fix; v1.0.0 came 2026-11-19, from v0.107.79). 1.0 is a redesigned web UI on the same configuration schema as 0.107.x, so `AdGuardHome.yaml` carries over unchanged ([release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)). From 1.0 on, AdGuard's own release model lets minor releases carry backward-incompatible changes, so read the notes before every minor bump. 1.0 also changes the default upstream from Quad9 to Cloudflare for *new* installs only; this install keeps whatever upstream is in its config (Quad9 stops serving France on 2026-11-24). Client settings changed too: *Use global settings* now covers Protection only, and blocked services have their own *Use global blocked services* switch.
 
 ## Different from every other service in this stack: DNS is LAN-only, can't go through the tunnel
 
@@ -39,7 +41,7 @@ uv run homeserver.py dev restart adguard-home
 
 ## Making devices actually use it
 
-Running the container doesn't route anyone's DNS through it — every device still needs to be pointed at `${DNS_BIND_IP}` (this host's LAN IP, e.g. `192.168.1.7`) as its DNS server. Two ways, in order of effort saved:
+Running the container doesn't route anyone's DNS through it — every device still needs to be pointed at `${DNS_BIND_IP}` (this host's LAN IP, e.g. `192.168.1.10`) as its DNS server. Two ways, in order of effort saved:
 
 **Router-level (recommended) — every device gets it automatically, including new ones later:** in the router's admin page, find the DHCP/LAN DNS setting (varies by router — often "DNS Server" or "Primary DNS" under LAN/DHCP settings) and set it to `${DNS_BIND_IP}`. Existing devices pick it up on their next DHCP lease renewal (or reconnect/reboot to force it).
 

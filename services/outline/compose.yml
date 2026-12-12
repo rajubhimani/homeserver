@@ -5,8 +5,12 @@ services:
   outline-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: outline-redis
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     restart: unless-stopped
     volumes:
       - outline-valkey:/data
@@ -25,8 +29,12 @@ services:
   # runs as) with no root fallback, so it can never self-heal data/ if
   # recreated root-owned (e.g. after a wipe/--fresh restart).
   outline-permissions:
-    image: alpine:3.24.2
+    image: alpine:3.25.0
     container_name: outline-permissions
+    deploy:
+      resources:
+        limits:
+          memory: 64M
     restart: "no"
     user: "0:0"
     volumes:
@@ -34,8 +42,12 @@ services:
     command: sh -c "mkdir -p /outline-data && chown -R 1001:1001 /outline-data"
 
   outline:
-    image: outlinewiki/outline:1.10.1
+    image: outlinewiki/outline:1.13.0
     container_name: outline
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:

@@ -1,0 +1,106 @@
+{
+  "always": ["uptime-kuma", "ntfy"],
+  "goals": [
+    {"id": "photos", "label": "Back up photos and videos from phones", "apps": ["immich"]},
+    {"id": "files", "label": "Store, sync and share files", "question": "How do you work with files?", "choices": [
+      {"id": "sync", "label": "Keep folders in sync between my devices (Syncthing)", "apps": ["syncthing"]},
+      {"id": "cloud", "label": "Files online to share and edit, with virus scanning, office files and whiteboards (Nextcloud)", "apps": ["nextcloud"]}
+    ]},
+    {"id": "movies", "label": "Watch movies and TV", "apps": ["jellyfin"]},
+    {"id": "audiobooks", "label": "Listen to audiobooks and podcasts", "apps": ["audiobookshelf"]},
+    {"id": "passwords", "label": "Keep passwords safe", "apps": ["vaultwarden"]},
+    {"id": "adblock", "label": "Block ads for every device at home", "apps": ["adguard-home"]},
+    {"id": "notes", "label": "Keep notes", "question": "How do you like to write?", "choices": [
+      {"id": "simple", "label": "Quick pages and lists (SilverBullet)", "apps": ["silverbullet"]},
+      {"id": "wiki", "label": "A personal wiki with links (Trilium)", "apps": ["trilium"]},
+      {"id": "book", "label": "Manuals in shelves, books and chapters (BookStack)", "apps": ["bookstack"]},
+      {"id": "team", "label": "A team wiki, with one shared login (Outline + Authentik)", "apps": ["outline", "authentik"]},
+      {"id": "notion", "label": "Notion-style docs and tables, heavy (AppFlowy)", "apps": ["appflowy"]}
+    ]},
+    {"id": "paper", "label": "Scan and archive paper documents", "apps": ["paperless"]},
+    {"id": "pdf", "label": "Edit, merge and convert PDFs", "question": "Which PDF toolbox?", "choices": [
+      {"id": "lite", "label": "The common tools (Stirling PDF lite)", "apps": ["stirling-pdf-lite"]},
+      {"id": "full", "label": "Every tool, with OCR, heavy (Stirling PDF)", "apps": ["stirling-pdf"]}
+    ]},
+    {"id": "sign", "label": "Send documents for signature", "apps": ["documenso"]},
+    {"id": "drawing", "label": "Draw diagrams and designs", "question": "What do you draw?", "choices": [
+      {"id": "sketch", "label": "Quick sketches and diagrams (Excalidraw)", "apps": ["excalidraw"]},
+      {"id": "design", "label": "App and web designs (Penpot)", "apps": ["penpot"]}
+    ]},
+    {"id": "news", "label": "Follow news and blogs", "apps": ["miniflux"]},
+    {"id": "later", "label": "Save articles to read later", "question": "Which read-later app?", "choices": [
+      {"id": "plain", "label": "Clean reading copies (Wallabag)", "apps": ["wallabag"]},
+      {"id": "smart", "label": "Bookmarks with full-text search and tags (Karakeep)", "apps": ["karakeep"]}
+    ]},
+    {"id": "tasks", "label": "Plan tasks and projects", "question": "How big are the projects?", "choices": [
+      {"id": "lists", "label": "To-do lists and boards (Vikunja)", "apps": ["vikunja"]},
+      {"id": "team", "label": "Team issues, cycles and roadmaps (Plane)", "apps": ["plane"]},
+      {"id": "pm", "label": "Full project management with Gantt and time tracking (OpenProject)", "apps": ["openproject"]}
+    ]},
+    {"id": "money", "label": "Track spending and budgets", "apps": ["firefly"]},
+    {"id": "invest", "label": "Track investments", "apps": ["ghostfolio"]},
+    {"id": "invoices", "label": "Send invoices and quotes", "apps": ["invoiceshelf"]},
+    {"id": "erp", "label": "Run a business: accounts, stock, sales (ERPNext)", "apps": ["erpnext"]},
+    {"id": "hr", "label": "Manage staff, leave and hiring", "apps": ["orangehrm"]},
+    {"id": "booking", "label": "Let people book meetings with me", "apps": ["calcom"]},
+    {"id": "newsletter", "label": "Send newsletters", "apps": ["listmonk"]},
+    {"id": "chat", "label": "Chat with a team", "question": "Which team chat?", "choices": [
+      {"id": "mattermost", "label": "Slack-style channels (Mattermost)", "apps": ["mattermost"]},
+      {"id": "zulip", "label": "Topic threads (Zulip)", "apps": ["zulip"]},
+      {"id": "rocketchat", "label": "Channels with video calls and livechat (Rocket.Chat)", "apps": ["rocketchat"]}
+    ]},
+    {"id": "mail-archive", "label": "Keep an archive of my email", "question": "Which mail archive?", "choices": [
+      {"id": "light", "label": "Light, with search (Bichon)", "apps": ["bichon"]},
+      {"id": "full", "label": "Several accounts, exports and retention rules (Mail Archiver)", "apps": ["mail-archiver"]}
+    ]},
+    {"id": "inventory", "label": "Keep track of things at home", "apps": ["homebox"]},
+    {"id": "recipes", "label": "Collect recipes and plan meals", "apps": ["mealie"]},
+    {"id": "ai", "label": "Chat with AI models", "question": "Where do the AI models run?", "choices": [
+      {"id": "elsewhere", "label": "On another computer that runs Ollama (Open WebUI only)", "apps": ["open-webui"]},
+      {"id": "here", "label": "On this server, heavy (Open WebUI + Ollama)", "apps": ["open-webui", "ollama"],
+       "env": {"open-webui": {"OLLAMA_BASE_URL": "http://ollama:11434"}}}
+    ]},
+    {"id": "code", "label": "Host code, with CI", "question": "Which code host?", "choices": [
+      {"id": "forgejo", "label": "Light, GitHub-style (Forgejo)", "apps": ["forgejo"]},
+      {"id": "gitlab", "label": "Everything included, very heavy (GitLab)", "apps": ["gitlab"]}
+    ]},
+    {"id": "editor", "label": "Write code in the browser", "apps": ["code-server"]},
+    {"id": "devtools", "label": "Handy developer tools (formatters, converters)", "apps": ["it-tools"]},
+    {"id": "shell", "label": "Sync shell history between machines", "apps": ["atuin"]},
+    {"id": "deploy", "label": "Deploy my own apps (Coolify)", "apps": ["coolify"]},
+    {"id": "automate", "label": "Automate tasks and workflows", "question": "What kind of automation?", "choices": [
+      {"id": "n8n", "label": "Drag-and-drop workflows (n8n)", "apps": ["n8n"]},
+      {"id": "airflow", "label": "Scheduled data pipelines (Airflow)", "apps": ["airflow"]},
+      {"id": "dagster", "label": "Data assets and pipelines (Dagster)", "apps": ["dagster"]},
+      {"id": "temporal", "label": "Durable workflows in code (Temporal)", "apps": ["temporal"]}
+    ]},
+    {"id": "backend", "label": "A database and API for my apps", "question": "Which backend?", "choices": [
+      {"id": "nocodb", "label": "Spreadsheet-style database (NocoDB)", "apps": ["nocodb"]},
+      {"id": "supabase", "label": "Postgres with auth, storage and APIs, heavy (Supabase)", "apps": ["supabase"]}
+    ]},
+    {"id": "events", "label": "Stream events between my apps (Kafka)", "apps": ["kafka"]},
+    {"id": "analytics", "label": "Website visitor statistics", "apps": ["plausible"]},
+    {"id": "sso", "label": "One login for every app", "apps": ["authentik"]},
+    {"id": "logs", "label": "Read container logs in the browser", "apps": ["dozzle"]},
+    {"id": "metrics", "label": "Detailed metrics and dashboards (Grafana)", "apps": ["observability"]},
+    {"id": "compose", "label": "Edit compose stacks in the browser", "apps": ["dockge"]},
+    {"id": "remote", "label": "Reach my computers' desktops from a browser", "apps": ["guacamole"]},
+    {"id": "browsers", "label": "Browse from a private browser on this server", "question": "Which browsers?", "choices": [
+      {"id": "firefox", "label": "Firefox", "apps": ["firefox"]},
+      {"id": "chromium", "label": "Chromium", "apps": ["chromium"]},
+      {"id": "all", "label": "All ten, behind one page (Browser Hub)", "apps": ["firefox", "chromium", "brave", "mullvad-browser", "librewolf", "zen", "helium", "chrome", "edge", "vivaldi"]}
+    ]}
+  ],
+  "profiles": [
+    {"id": "me", "label": "Just me", "users": 1,
+     "goals": ["photos", "files", "movies", "passwords", "notes"], "choices": {"files": "cloud"}},
+    {"id": "family", "label": "Family", "users": 5,
+     "goals": ["photos", "files", "movies", "audiobooks", "passwords", "adblock", "notes", "inventory", "recipes"],
+     "choices": {"files": "cloud"}},
+    {"id": "company", "label": "Small company", "users": 15,
+     "goals": ["files", "passwords", "notes", "paper", "pdf", "sign", "tasks", "chat", "invoices", "booking", "sso"],
+     "choices": {"files": "cloud", "notes": "team", "chat": "mattermost"}},
+    {"id": "developer", "label": "Developer", "users": 1,
+     "goals": ["code", "editor", "devtools", "shell", "automate", "passwords", "notes", "logs"]}
+  ]
+}

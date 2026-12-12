@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - calcom.prajnatech.in
+  - calcom.yourdomain.com
   rules:
   - backendRefs:
     - name: calcom

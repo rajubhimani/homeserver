@@ -29,6 +29,8 @@ gen = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen)
 SCOPE = gen.load_scope()
 PORTED = SCOPE.get("ported") or []
+# The committed manifests are rendered for the tracked .env.example domain (generate.py render).
+DOMAIN = gen.load_env(REPO / ".env.example")["DOMAIN"]
 
 
 def test_generated_manifests_match_compose():
@@ -766,13 +768,13 @@ def test_uptime_kuma_k8s_plan_replaces_docker_monitors():
     plan = k8s_monitors.plan("prod", run={"vaultwarden", "nextcloud", "nextcloud-db", "shared-postgres"})
     by_name = {m["name"]: m for m in plan}
     assert len(by_name) == len(plan)  # unique: the script skips existing names
-    assert by_name["vaultwarden.prajnatech.in"] == {
-        "name": "vaultwarden.prajnatech.in", "kind": "http", "url": "https://vaultwarden.prajnatech.in/",
+    assert by_name[f"vaultwarden.{DOMAIN}"] == {
+        "name": f"vaultwarden.{DOMAIN}", "kind": "http", "url": f"https://vaultwarden.{DOMAIN}/",
         "active": True, "service": "vaultwarden"}
     assert by_name["nextcloud-db (tcp)"]["hostname"] == "nextcloud-db-rw" and by_name["nextcloud-db (tcp)"]["port"] == 5432
     assert by_name["shared-mariadb (tcp)"]["port"] == 3306
     assert by_name["nextcloud-redis (tcp)"]["port"] == 6379
-    assert not by_name["authentik.prajnatech.in"]["active"]  # not in `run`: created disabled
+    assert not by_name[f"authentik.{DOMAIN}"]["active"]  # not in `run`: created disabled
 
 
 def test_argocd_admin_password_is_applied_from_a_hash_and_never_logged(monkeypatch, capsys):
@@ -1013,7 +1015,7 @@ def test_every_public_hostname_has_a_route_except_the_docker_only_ones():
     to match them (2026-10-05). Only tools that need the Docker socket, and wg-easy, stay out."""
     import re as _re
     tmpl = (REPO / "services/nginx-plain/templates/default.conf.template").read_text()
-    want = {h.replace("${DOMAIN}", "prajnatech.in") for m in _re.finditer(r"server_name\s+([^;]+);", tmpl)
+    want = {h.replace("${DOMAIN}", DOMAIN) for m in _re.finditer(r"server_name\s+([^;]+);", tmpl)
             for h in m.group(1).split() if h.endswith("${DOMAIN}") and not h.startswith("*")}
     have = set()
     for f in (GENERATED / "envs/prod").glob("*/routes.yaml"):

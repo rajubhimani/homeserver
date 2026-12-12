@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Open-source Notion alternative — docs, databases, kanban, and AI writing tools.
-**Port:** `8103` (host) → `80` (container, `appflowy-nginx`) | **Data:** `service_data/data/appflowy/` | **Requires:** Postgres (pgvector) + Redis + MinIO | **Memory:** no hard limit set in compose.yml; measured idle ~509MB across all 8 containers (appflowy-cloud is the largest single piece at ~218MB). No official RAM figure exists upstream — AppFlowy's own `docker-compose.yml` uses unpinned `latest` tags with no published resource spec, so treat any number here (including this one) as observed, not guaranteed
+**Port:** `8103` (host) → `80` (container, `appflowy-nginx`) | **Data:** `service_data/data/appflowy/` | **Requires:** Postgres (pgvector) + Redis + MinIO | **Memory:** capped in compose.yml (added 2026-11-08): `appflowy-db` 1G, `appflowy-redis` 256M, `appflowy-minio` 1G, `appflowy-minio-setup` 128M, `appflowy-gotrue` 256M, `appflowy-cloud` 1G, `appflowy-web` 256M, `appflowy-admin` 256M, `appflowy-nginx` 128M; measured idle ~509MB across all 8 containers (appflowy-cloud is the largest single piece at ~218MB). No official RAM figure exists upstream — AppFlowy's own `docker-compose.yml` uses unpinned `latest` tags with no published resource spec, so treat any number here (including this one) as observed, not guaranteed 
 
 ## Setup
 
@@ -42,10 +42,10 @@ All services below must stay in sync. `appflowy_web` uses its own versioning sch
 
 | Service | Image | Version | Notes |
 | --- | --- | --- | --- |
-| Cloud backend | `appflowyinc/appflowy_cloud` | `0.18.11` | Same release line as gotrue |
-| Auth service | `appflowyinc/gotrue` | `0.18.11` | Bumped from `0.17.9` together with admin on 2026-09-30 once `admin_frontend` shipped a `0.18.x` |
-| Admin UI | `appflowyinc/admin_frontend` | `0.18.2` | Keep on the same `0.x` line as gotrue (patch numbers differ upstream) |
-| Web frontend | `appflowyinc/appflowy_web` | `0.18.5` | Own versioning scheme — nginx rewrite handles path differences |
+| Cloud backend | `appflowyinc/appflowy_cloud` | `0.22.8` | Same release line as gotrue (2026-12-10: newest tag, the set Docker Hub's `latest` points at; upstream's compose uses `latest`) |
+| Auth service | `appflowyinc/gotrue` | `0.22.7` | 0.22.2 → 0.22.7 on 2026-12-10; 0.18.11 → 0.22.2 on 2026-11-29. Earlier: bumped from `0.17.9` together with admin on 2026-09-30 once `admin_frontend` shipped a `0.18.x` |
+| Admin UI | `appflowyinc/admin_frontend` | `0.22.2` | Keep on the same `0.x` line as gotrue (patch numbers differ upstream) |
+| Web frontend | `appflowyinc/appflowy_web` | `0.22.5` | Own versioning scheme — nginx rewrite handles path differences |
 | Database | `pgvector/pgvector` | `pg16` | — |
 | Cache | `valkey/valkey` | `9.1.2-alpine` | Redis-protocol drop-in ([managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)) |
 
@@ -62,7 +62,9 @@ GoTrue's own migrations always fully-qualify their schema (`{{Namespace}}.users`
 
 AppFlowy Cloud (the Rust service)'s sqlx migrations, on the other hand, assume unqualified names resolve to `public` — a later migration hardcodes `public.af_user`. Since both services share the same DB role, a role-wide `ALTER ROLE ... SET search_path` (an earlier version of this setup) forces one choice for both and breaks the other.
 
-**Fix:** scope `search_path=auth,public` to **only** GoTrue's own connection string via the Postgres URI's `options` param (`?options=-c%20search_path%3Dauth%2Cpublic` on `GOTRUE_DB_DATABASE_URL`), leaving `APPFLOWY_DATABASE_URL` (and the role default) at plain `public`. This is baked directly into `GOTRUE_DB_DATABASE_URL` in `compose.yml`, so it applies automatically on every start — no init script involved.
+**Fix:** scope `search_path=auth` to **only** GoTrue's own connection string: `?search_path=auth` on `GOTRUE_DB_DATABASE_URL`, the form AppFlowy-Cloud's own `deploy.env` uses for `GOTRUE_DATABASE_URL` (pgx sends it as a session setting at connect), leaving `APPFLOWY_DATABASE_URL` (and the role default) at plain `public`. This is baked directly into `GOTRUE_DB_DATABASE_URL` in `compose.yml`, so it applies automatically on every start — no init script involved.
+
+**Changed 2026-12-11.** This used libpq's `?options=-c%20search_path%3Dauth%2Cpublic` form until the live test: gotrue 0.22.7 moved to the pgx v5 driver, which refuses that parameter, so gotrue exited before creating the `auth` schema and appflowy-cloud crash-looped on `schema "auth" does not exist`. Upstream's `?search_path=auth` fixes both.
 
 ### Migration tracking split — applies when upgrading or after container recreation on an existing DB
 
@@ -73,7 +75,7 @@ AppFlowy uses two migration trackers:
 | GoTrue | `schema_migrations` | `auth` (pre-seeded 55 rows) and `public` (full 70 rows) |
 | AppFlowy Cloud | `_sqlx_migrations` | `auth` (pre-seeded 8 rows) and `public` (full 144 rows) |
 
-After setting `search_path=auth,public` on an existing DB, both services find the incomplete `auth.*` tables first and try to re-run already-applied migrations → GoTrue fails with `column "client_id" does not exist`, AppFlowy Cloud fails with `trigger "af_workspace_after_insert" already exists`.
+After setting `search_path` on an existing DB, both services find the incomplete `auth.*` tables first and try to re-run already-applied migrations → GoTrue fails with `column "client_id" does not exist`, AppFlowy Cloud fails with `trigger "af_workspace_after_insert" already exists`.
 
 **Fix:** sync both migration tables, then restart:
 

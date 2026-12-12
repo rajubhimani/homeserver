@@ -5,12 +5,12 @@
 ---
 
 **Purpose:** Tracks your investments (stocks, ETFs, mutual funds, crypto, cash) across every broker in one place: live prices, performance over time, allocation by asset class/region/sector, dividends and fees. It's the investment-side companion to [Firefly III](firefly.md), which tracks day-to-day spending. [`firefly-sync.sh`](#connecting-to-firefly-iii) keeps Firefly's net worth in line with Ghostfolio's market values.
-**Port:** `8162` (host) → `3333` (container) | **Data:** `ghostfolio-postgres` named volume (all accounts, activities and cached market data). Nothing under `service_data/data/`. | **Requires:** Postgres, Redis (cache only, not persisted) | **Memory:** database on `shared-postgres` (counted there); app and Redis have no hard limit set. Not measured yet.
+**Port:** `8162` (host) → `3333` (container) | **Data:** `ghostfolio-postgres` named volume (all accounts, activities and cached market data). Nothing under `service_data/data/`. | **Requires:** Postgres, Redis (cache only, not persisted) | **Memory:** capped in compose.yml (added 2026-11-08): `ghostfolio-redis` 256M, `ghostfolio` 1G; database on `shared-postgres` (counted there); Not measured yet. 
 
 **Database:** on the shared Postgres server ([shared-postgres](shared-postgres.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-postgres` before this service and creates its database and login from `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` in `services/ghostfolio/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
 
-Upstream: [github.com/ghostfolio/ghostfolio](https://github.com/ghostfolio/ghostfolio). Pinned to `ghostfolio/ghostfolio:3.77.0`.
+Upstream: [github.com/ghostfolio/ghostfolio](https://github.com/ghostfolio/ghostfolio). Pinned to `ghostfolio/ghostfolio:3.104.0`.
 
 ## Setup
 
@@ -148,4 +148,4 @@ Everything is in Postgres (`ghostfolio-postgres` named volume). `homeserver.py d
 
 ## Cache
 
-`ghostfolio-redis` runs `valkey/valkey:9.1.2-alpine` since 2026-10-03, replacing `redis:8.10-alpine`. Valkey is the Redis-protocol drop-in that AWS ElastiCache and GCP Memorystore run ([managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). The container and hostname are unchanged.
+`ghostfolio-redis` runs `valkey/valkey:9.2.2-alpine` since 2026-10-03, replacing `redis:8.10-alpine`. Valkey is the Redis-protocol drop-in that AWS ElastiCache and GCP Memorystore run ([managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). The container and hostname are unchanged.

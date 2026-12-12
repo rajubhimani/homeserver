@@ -1,6 +1,6 @@
 services:
   uptime-kuma-db:
-    image: mariadb:12.3.3
+    image: mariadb:12.3.4
     container_name: uptime-kuma-db
     restart: unless-stopped
     env_file: .env
@@ -27,8 +27,12 @@ services:
       - homeserver
 
   uptime-kuma:
-    image: louislam/uptime-kuma:2.5.6
+    image: louislam/uptime-kuma:2.5.13
     container_name: uptime-kuma
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     env_file: .env
     environment:

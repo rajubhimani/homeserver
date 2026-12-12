@@ -83,8 +83,12 @@ Browser-only for this deployment, by design of the app rather than a limitation 
 
 ## Cache
 
-`outline-redis` runs `valkey/valkey:9.1.2-alpine` since 2026-10-03, replacing `redis:8.10-alpine`. Valkey is the Redis-protocol drop-in that AWS ElastiCache and GCP Memorystore run ([managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). The container and hostname are unchanged. Its data moved to the fresh `outline-valkey` volume, since Valkey cannot read Redis 8 RDB files.
+`outline-redis` runs `valkey/valkey:9.2.2-alpine` since 2026-10-03, replacing `redis:8.10-alpine`. Valkey is the Redis-protocol drop-in that AWS ElastiCache and GCP Memorystore run ([managed-cloud parity](../10-new-services.md#managed-cloud-parity-orchestrators-and-backing-services)). The container and hostname are unchanged. Its data moved to the fresh `outline-valkey` volume, since Valkey cannot read Redis 8 RDB files.
 
 ---
 
 [← Services Reference](../11-services-reference.md) | [Home](../../setup.md)
+
+## Memory limits
+
+`compose.yml` caps these containers with `deploy.resources.limits.memory` (added 2026-11-08): `outline-redis` 256M, `outline-permissions` 64M, `outline` 1G. Limits are sized from measured idle with headroom, or upstream's documented minimum where one exists; a backstop against one container exhausting host RAM — raise it if `docker inspect <name> --format '{{.State.OOMKilled}}'` shows true.

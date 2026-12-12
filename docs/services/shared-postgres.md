@@ -1,6 +1,6 @@
 # Shared Postgres
 
-One Postgres 18 server (`shared-postgres`, `postgres:18.6-alpine`) shared by the services **above CORE** that declare `"shared_db": {"engine": "postgres", ...}` in `services.json`. Each of those apps gets its own database and its own login role, which owns that database and nothing else. CORE and MIN services keep their own `<service>-db` containers; see "Why only above CORE" below.
+One Postgres 18 server (`shared-postgres`, `postgres:18.7-alpine`) shared by the services **above CORE** that declare `"shared_db": {"engine": "postgres", ...}` in `services.json`. Each of those apps gets its own database and its own login role, which owns that database and nothing else. CORE and MIN services keep their own `<service>-db` containers; see "Why only above CORE" below.
 
 **Port:** none published (apps reach `shared-postgres:5432` over the `homeserver` network) | **Data:** named volume `shared-postgres_shared-postgres-data` | **Memory:** capped 2G; `shared_buffers=512MB`, `max_connections=300` (compose.yml)
 

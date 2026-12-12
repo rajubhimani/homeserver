@@ -350,8 +350,10 @@ def test_no_wg_never_starts_wg_easy(monkeypatch):
     assert started == [] and any("ip_nonlocal_bind" in w for w in warnings)
 
 
-def test_no_wg_flag_is_parsed(monkeypatch):
+def test_no_wg_flag_is_parsed(monkeypatch, tmp_path):
     monkeypatch.setattr(hs, "NO_WG_START", False)
+    for key in hs.PATH_KEYS:  # set, so main gets past the path check whatever this machine's root .env says
+        monkeypatch.setattr(hs, key, tmp_path / key)
     monkeypatch.setattr(hs.sys, "argv", ["homeserver.py", "prod", "up", "--no-wg"])
     hs.main()  # no service named: prints the usage/error, but the flag is parsed first
     assert hs.NO_WG_START is True

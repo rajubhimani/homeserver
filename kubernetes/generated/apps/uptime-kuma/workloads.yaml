@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-uptime-kuma-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -39,7 +39,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: uptime-kuma
-        image: louislam/uptime-kuma:2.5.6
+        image: louislam/uptime-kuma:2.5.13
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -89,6 +89,11 @@ spec:
           timeoutSeconds: 30
           periodSeconds: 10
           failureThreshold: 23
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
         volumeMounts:
         - name: v-uptime-kuma-data
           mountPath: /app/data

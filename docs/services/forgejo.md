@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Community-driven Git hosting — repos, issues, pull requests, CI/CD (Actions).
-**Port:** `3002` (web), `2223` (SSH) | **Data:** `service_data/data/forgejo/` | **Requires:** Postgres | **Memory:** DB capped 384M in compose.yml; app: no hard limit set; measured idle ~96MB total (app 76 + db 20)
+**Port:** `3002` (web), `2223` (SSH) | **Data:** `service_data/data/forgejo/` | **Requires:** Postgres | **Memory:** capped in compose.yml (added 2026-11-08): `forgejo` 1G, `forgejo-runner` 512M; DB capped 384M in compose.yml; measured idle ~96MB total (app 76 + db 20) 
 
 ## Setup
 
@@ -23,7 +23,7 @@ docker exec -it forgejo forgejo admin user create --username admin --password yo
 
 ## Registration
 
-`DISABLE_REGISTRATION` in `.env`, default `true` (closed) — `.env`'s `RUNNER_UUID`/`RUNNER_TOKEN` are unrelated (that's the CI runner's own registration, not user signup). Create every account with the same CLI command as above (drop `--admin` for a regular user), or from the web UI: **Site Administration → Users → Create User Account**. Set to `false` only if open public self-signup is actually wanted.
+`DISABLE_REGISTRATION` in `.env`, default `true` (closed) — `.env`'s `FORGEJO_RUNNER_SECRET` is unrelated (that's the CI runner's own registration, not user signup). Create every account with the same CLI command as above (drop `--admin` for a regular user), or from the web UI: **Site Administration → Users → Create User Account**. Set to `false` only if open public self-signup is actually wanted.
 
 ## Connecting your git client
 
@@ -51,7 +51,7 @@ Confirmed against Forgejo's own current user documentation, not assumed from mem
 
 ## Notes
 
-- Image: `codeberg.org/forgejo/forgejo:16.0.6`
+- Image: `codeberg.org/forgejo/forgejo:16.0.7`
 - Config env vars use the `FORGEJO__` prefix
 - Setup wizard is skipped via `FORGEJO__security__INSTALL_LOCK=true`
 - `FORGEJO__server__ROOT_URL` must be `https://forgejo.${DOMAIN}` (not `http`) since Cloudflare always terminates TLS
@@ -98,11 +98,28 @@ Confirmed working: user count, table count, and a real `/api/v1/users/search` re
 
 ## Actions runner
 
-1. In Forgejo, go to **Site Administration → Actions → Runners → Create new Runner** and copy both the **UUID** and **Token** shown (only shown once).
-2. Set `RUNNER_UUID`/`RUNNER_TOKEN` (and optionally `RUNNER_LABELS`) in `services/forgejo/.env`.
-3. `uv run homeserver.py dev up forgejo`
+**Registered automatically, no admin-UI step** (since 2026-12-11). This uses Forgejo's documented
+[offline registration](https://forgejo.org/docs/next/admin/actions/registration/#offline-registration), meant for
+deployments that configure both Forgejo and the runner. The runner repo's own
+[`compose-forgejo-and-runner.yml`](https://code.forgejo.org/forgejo/runner/src/branch/main/examples/docker-compose/compose-forgejo-and-runner.yml)
+does the same:
 
-**This pin (`code.forgejo.org/forgejo/runner:13.2.0`; the `server.connections` switch dates from `13.0.0`) uses the newer `server.connections` config method, not the older `register --token <pool-token>` flow** — confirmed live, the runner logs `` `register` has been deprecated; declare connections in the runner configuration instead `` on every start, and Forgejo's own admin UI now generates a per-runner UUID+token pair for exactly this schema rather than a reusable pool token. Pointing the old `register --token` command at one of these new-style tokens fails immediately with `invalid_argument: runner registration token not found` — not because the token is wrong, but because it was never the right *kind* of credential for that command (confirmed by checking Forgejo's own `action_runner_token` table directly: the UI-generated token never lands there at all, it's stored per-runner instead). `compose.yml`'s command script writes a `config.yaml` with `runner.labels`, `container.docker_host`, and `server.connections.forgejo.{url,uuid,token}`, then runs `forgejo-runner daemon --config /data/config.yaml` — no separate register step, and (unlike the old flow) no `.runner` file persisted or checked on later boots: the config (token included) is rewritten from `.env` and the daemon restarted fresh on every container start, since this connection method has no first-boot-only state to skip past.
+1. `FORGEJO_RUNNER_SECRET` in `services/forgejo/.env` is a 40-character hex secret (`openssl rand -hex 20`; the
+   config check requires exactly that).
+2. On every `up`, the one-shot `forgejo-runner-register` container (Forgejo's own image and settings) runs
+   `forgejo forgejo-cli actions register --name homeserver --secret <secret>` once Forgejo is healthy. Running it
+   again with the same secret changes nothing.
+3. `forgejo-runner` starts only after that has succeeded. Its UUID is the first 16 characters of the secret,
+   hex-encoded; its token is the whole secret. It connects to Forgejo's internal address `http://forgejo:3000/`, as
+   upstream's example does, so it needs neither the public domain nor the proxy.
+
+`RUNNER_LABELS` and `RUNNER_CAPACITY` are optional. Changing the secret's last 24 characters replaces the token of the
+same runner; changing the first 16 registers a new one.
+
+Why this changed: the live test on 2026-12-11 found the old setup, which had UUID/token copied from the admin UI,
+crash-looping 24 times in 15 minutes on a fresh install, until someone did that manual step.
+
+**This pin (`code.forgejo.org/forgejo/runner:13.3.0`; the `server.connections` switch dates from `13.0.0`) uses the newer `server.connections` config method, not the older `register --token <pool-token>` flow** — confirmed live, the runner logs `` `register` has been deprecated; declare connections in the runner configuration instead `` on every start, and Forgejo's own admin UI now generates a per-runner UUID+token pair for exactly this schema rather than a reusable pool token. Pointing the old `register --token` command at one of these new-style tokens fails immediately with `invalid_argument: runner registration token not found` — not because the token is wrong, but because it was never the right *kind* of credential for that command (confirmed by checking Forgejo's own `action_runner_token` table directly: the UI-generated token never lands there at all, it's stored per-runner instead). `compose.yml`'s command script writes a `config.yaml` with `runner.labels`, `container.docker_host`, and `server.connections.forgejo.{url,uuid,token}`, then runs `forgejo-runner daemon --config /data/config.yaml` — no separate register step, and (unlike the old flow) no `.runner` file persisted or checked on later boots: the config (token included) is rewritten from `.env` and the daemon restarted fresh on every container start, since this connection method has no first-boot-only state to skip past.
 
 The image's own default command (`forgejo-runner` with no subcommand) just prints help text and exits 0, which `restart: unless-stopped` loops forever without ever connecting — this is why `compose.yml` overrides `command:` with the config-then-daemon script above instead of relying on the image default.
 
@@ -169,4 +186,4 @@ Reset to an empty install, came up healthy, then restored from its `reset-backup
 
 The stack rule is **LTS, always** ([10 — New Services](../10-new-services.md#which-version-to-run-lts-always)). Forgejo's current LTS is 15 (15.0.9), but this instance has run 16 since at least 2026-08-06, and Forgejo can't be downgraded: v15 refuses a v16 database (schema 305). A rebuild on 15 was weighed on 2026-10-03 and declined. It would have meant recreating the user, the mirrors, the `CD_DEPLOY_TOKEN` secret and 4 tokens, re-publishing 2 packages, and losing 37 Actions runs.
 
-So it stays on the supported 16.x/17.x stable releases (each is supported for 3 months) and moves straight onto Forgejo's next yearly LTS when it ships (first quarter, so about Q1 2027). From then on it's pinned to LTS lines only ([release schedule](https://endoflife.date/forgejo)).
+So it stays on the supported 16.x stable releases (each is supported for 3 months) and moves straight onto Forgejo's next yearly LTS when it ships (first quarter, so about Q1 2027). From then on it's pinned to LTS lines only ([release schedule](https://endoflife.date/forgejo)).

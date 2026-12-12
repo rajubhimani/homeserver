@@ -70,14 +70,26 @@ _Dumper.add_representer(str, _str)
 
 # ── inputs ────────────────────────────────────────────────────────────────
 
+def env_value(raw: str) -> str:
+    """A .env value the way Docker Compose reads it: inside the quotes when quoted, else up to a ' #'
+    comment. The Makefile's envget and kubernetes/generate.py follow the same rule (test_env_parsing.py),
+    so make, these scripts and the containers never see different values."""
+    v = raw.strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        if end > 0:
+            return v[1:end]
+    return re.split(r"\s+#", v, maxsplit=1)[0].rstrip()
+
+
 def load_env(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not path.is_file():
         return out
     for line in path.read_text().splitlines():
-        m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+        m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$", line)
         if m:
-            out[m[1]] = m[2].strip().strip('"').strip("'")
+            out[m[1]] = env_value(m[2])
     return out
 
 
@@ -688,7 +700,7 @@ def convert(svc: str) -> dict[str, list[dict]]:
                 rel = p.relative_to(REPO).as_posix()
                 k = slug(rel.replace("/", "-").replace(".", "-"))
                 files_cm[k] = p.read_text()
-                if p.stat().st_mode & 0o111:
+                if git_modes(rel).get(rel) == "100755":  # git's mode, not this host's: same output on every machine
                     exec_keys.add(k)  # e.g. entrypoint.sh: ConfigMap files default to 0644
                 mounts.append({"name": "files", "mountPath": tgt, "subPath": k, "readOnly": True})
             elif kind == "repo-dir" and mo.get("from") == "configmap":
@@ -783,7 +795,15 @@ def convert(svc: str) -> dict[str, list[dict]]:
                     u = str(ds["user"]).split(":")
                     ic["securityContext"] = {"runAsUser": int(u[0]), **({"runAsGroup": int(u[1])} if len(u) > 1 else {})}
                 imounts = []
+                dmo_all = (ov_c.get(cname[dep]) or {}).get("mounts") or {}
                 for dm in ds.get("volumes") or []:
+                    dmo = dmo_all.get(dm["target"]) or {}
+                    if dmo.get("skip"):
+                        # Same override as an app container's (rocketchat-mongodb-init: a mount Compose needs
+                        # only to name the image's VOLUME; a pod has no anonymous volumes to avoid).
+                        if not dmo.get("reason"):
+                            raise GenError(f"{where}: overrides mounts skip on {cname[dep]} {dm['target']} needs a reason")
+                        continue
                     dkind, dkey = classify_mount(dm, svc)
                     if dkind in ("repo-dir", "repo-file"):
                         # A one-shot step reading repo content (e.g. airflow-init's
@@ -2672,7 +2692,9 @@ def render(out: Path) -> list[str]:
     scope = load_scope()
     ported = scope.get("ported") or []
     prod_only = set(scope.get("prod_only") or [])
-    domain = load_env(REPO / ".env").get("DOMAIN") or load_env(REPO / ".env.example").get("DOMAIN", "example.com")
+    # The committed manifests must be the same on every machine, so the domain comes from the tracked
+    # .env.example, never the local .env (a fresh install or a localhost-only PC has no real domain).
+    domain = load_env(REPO / ".env.example").get("DOMAIN", "example.com")
     written = []
     running = {env: running_services(env) for env in ENVS}
     for svc in ported:

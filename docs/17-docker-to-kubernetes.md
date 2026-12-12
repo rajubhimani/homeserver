@@ -67,7 +67,7 @@ curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 |
 
 ### Raise the inotify limits first (required next to Docker)
 
-Docker's containers and the kind node all use inotify, and Linux's defaults (128 instances) run out quickly. The symptom is `Too many open files`, even from `systemd`, which broadcasts `Failed to allocate manager object: Too many open files` to your terminals. Set this once:
+Docker's containers and the kind node all use inotify, and Linux's defaults (128 instances) run out quickly. The symptom is `Too many open files`, even from `systemd`, which broadcasts `Failed to allocate manager object: Too many open files` to your terminals. Set this once with `make host-inotify`, or by hand:
 
 ```bash
 sudo tee /etc/sysctl.d/99-inotify.conf <<'SYSCTL'
@@ -126,7 +126,7 @@ $EDITOR kubernetes/.env
 | `K8S_HTTP_PORT` / `K8S_HTTPS_PORT` | Where the cluster's router listens (loopback only) | `18080` / `18443` |
 | `K8S_FAST_PATH` | SSD folder for databases and small data (storage class `fast`) | `~/k8s-data/fast` |
 | `K8S_BULK_PATH` | SSD folder for larger app data and logs (storage class `bulk`) | `~/k8s-data/bulk` |
-| `K8S_BACKUP_PATH` | HDD folder for the backup store (storage class `backup`): a backup must not share a disk with its data | `/mnt/mydata/k8s-data/backup` |
+| `K8S_BACKUP_PATH` | HDD folder for the backup store (storage class `backup`): a backup must not share a disk with its data | `/mnt/hdd/k8s-data/backup` |
 | `K8S_IMAGES_PATH` | Where the cluster keeps its copy of every image. kind stores images a second time (~35-70 GB). On this host it's on the SSD, which removes the HDD bottleneck of 2026-10-04 | `~/k8s-data/containerd` |
 
 Then:
@@ -198,7 +198,7 @@ Same layout as Docker: apps above CORE share one Postgres and one MariaDB; CORE 
 
 | Docker | Kubernetes | Operator |
 |---|---|---|
-| `shared-postgres` container (`postgres:18.6`) | CloudNativePG `Cluster` `shared-postgres` (PostgreSQL 18.6, same settings from the Compose `command`), plus a Service named `shared-postgres` | [CloudNativePG](https://cloudnative-pg.io) 1.30 |
+| `shared-postgres` container (`postgres:18.7`) | CloudNativePG `Cluster` `shared-postgres` (PostgreSQL 18.7, same settings from the Compose `command`), plus a Service named `shared-postgres` | [CloudNativePG](https://cloudnative-pg.io) 1.30 |
 | `shared-mariadb` container (`mariadb:11.8`) | `MariaDB` `shared-mariadb`, the same official image and `my.cnf` settings | [mariadb-operator](https://github.com/mariadb-operator/mariadb-operator) 26.10 |
 | `homeserver.py` creates each app's login and database on `up` (`provision_shared_db`) | generated `DatabaseRole` + `Database` (Postgres), or `User` + `Database` + `Grant` (MariaDB), from the same `services.json` `shared_db` entries | — |
 
@@ -269,7 +269,7 @@ An app that genuinely needs an exception records it in its override: `security: 
 Without requests, every pod is "BestEffort": under memory pressure the kubelet evicts those first, a database as readily as a web page. Now:
 
 - **Default requests:** a LimitRange in `apps` (`homeserver-config`) gives every container a small default request (10m CPU, 64 Mi), so no pod is BestEffort. It sets no default limits, matching Compose.
-- **Where Compose sets a memory limit** (22 containers), the request equals the limit, so that memory is reserved. For Postgres that follows CloudNativePG's recommendation of Guaranteed QoS.
+- **Where Compose sets a memory limit** (every container since 2026-11-08), the request equals the limit, so that memory is reserved. For Postgres that follows CloudNativePG's recommendation of Guaranteed QoS.
 - **Measured requests next:** `metrics-server` (add-on, v0.9.0) shows real usage in `kubectl top` and Headlamp. After the rebuild, each service's request comes from its measured usage, set through its override.
 
 ### Secrets encrypted at rest, and a steadier control plane
@@ -554,7 +554,7 @@ uv run kubernetes/k8s.py down cloudflared --env prod && git commit -am "k8s: tun
 uv run kubernetes/cluster.py delete
 uv run kubernetes/cluster.py create
 uv run kubernetes/cluster.py bootstrap --env prod   # ArgoCD starts the running list with empty data
-uv run kubernetes/cluster.py import --env prod --from-export /mnt/mydata/k8s-data/export/<timestamp>
+uv run kubernetes/cluster.py import --env prod --from-export /mnt/hdd/k8s-data/export/<timestamp>
 uv run kubernetes/cluster.py verify --env prod       # every check green before the tunnel goes on
 uv run kubernetes/k8s.py up cloudflared --env prod && git commit -am "k8s: tunnel back on" && git push
 ```
@@ -581,7 +581,6 @@ Kubernetes' guidance is to avoid `hostPort` unless needed. Matching Compose's lo
 | Folder | Mounted | Why |
 |---|---|---|
 | Jellyfin `MEDIA_ROOT` | read-only | Compose mounts it read-only too |
-| Nextcloud `OS_ISO_ROOT` | read-write in `nextcloud`, read-only in `nextcloud-cron` | Exactly Compose's mounts (the read-only flag comes from Compose's `:ro`; the node mount is writable if any container writes) |
 | Immich `UPLOAD_LOCATION` | **read-write** | Immich refuses to start unless it can write its `.immich` check files |
 
 **Immich shares your real photo folder, and Compose snapshots don't include it** (only Immich's database). Before testing Immich on Kubernetes:
@@ -627,7 +626,7 @@ The stack moved from the cluster back to Docker the same day it was proven on ki
 | a shared-database app's dump | `<svc>_shareddb_<db>_<ts>.dump|.sql`, loaded by `homeserver.py restore` |
 | an own-database app's dump | loaded into a fresh database in that app's own Postgres container (extensions first, then the rest, ownership to the app's role) |
 
-Nothing is deleted: before a restore replaces a service's folder or volumes, they are kept as a `pre-k8s-<ts>` snapshot, the old Docker snapshots stay in `service_data/backup/`, and the cluster itself is only stopped.
+Nothing is deleted: before a restore replaces a service's folder or volumes, they are kept as a `pre-k8s-<ts>` snapshot, the old Docker snapshots stay in `<BACKUP_ROOT>/`, and the cluster itself is only stopped.
 
 **The order that was run**
 ```bash

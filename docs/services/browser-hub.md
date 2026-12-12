@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** One public entry point, one SSO login, ten real browsers (Firefox, Chromium, Brave, Mullvad Browser, LibreWolf, Zen, Helium, Chrome, Edge, Vivaldi) running on the server and controlled remotely — for reaching sites blocked on your own device or local network.
-**Port:** n/a — subpath-routed through `nginx-plain`, not a container of its own | **Login:** Authentik forward-auth on `browser.${DOMAIN}` (see [authentik.md](authentik.md)) — same SSO session as every other forward-auth-gated service in this stack | **Requires:** the ten browser containers (see their own docs) | **Memory:** no hard limit set on any browser container; measured idle varies notably by browser (see individual docs) — roughly 207-442MB each for the original five (the newer ones not yet measured; expect 300-700MB each while in use, ~4.5GB disk per image)
+**Port:** n/a — subpath-routed through `nginx-plain`, not a container of its own | **Login:** Authentik forward-auth on `browser.${DOMAIN}` (see [authentik.md](authentik.md)) — same SSO session as every other forward-auth-gated service in this stack | **Requires:** the ten browser containers (see their own docs) | **Memory:** every browser container is capped at 3G in its compose.yml (added 2026-11-08); measured idle varies notably by browser (see individual docs) — roughly 207-442MB each for the original five (the newer ones not yet measured; expect 300-700MB each while in use, ~4.5GB disk per image)
 
 ---
 
@@ -108,18 +108,19 @@ The design was intentionally SSO-migration-friendly from the start — auth cent
 
 ## LAN isolation
 
-These 10 containers run real browsers reachable by anyone who can log in (via Authentik) or, per the dev-port gotcha below, anyone on the LAN at all — so they're isolated from this host's own LAN at the network level, independent of and in addition to the auth layer above. Each browser is pinned to a static IP on the `homeserver` Docker network (`<HOMESERVER_SUBNET>.255.240`, i.e. `${BROWSER_NET}.240` — `172.19.255.240` on this host — `/.241`/`.243`/`.244`/`.245`/`.246`/`.247`/`.248`/`.249`/`.250` for firefox/chromium/brave/mullvad-browser/librewolf/zen/helium/chrome/edge/vivaldi respectively — `.242` was ungoogled-chromium, now removed, set via `networks.homeserver.ipv4_address` in each `compose.yml`) so firewall rules can target them by fixed address regardless of recreation. Internet access is untouched — only reaching this host's own LAN is blocked.
+These 10 containers run real browsers reachable by anyone who can log in (via Authentik) or, per the dev-port gotcha below, anyone on the LAN at all — so they're isolated from this host's own LAN at the network level, independent of and in addition to the auth layer above. Each browser is pinned to a static IP on the `homeserver` Docker network (`<HOMESERVER_SUBNET>.255.240`, i.e. `${BROWSER_NET}.240` — e.g. `172.19.255.240` — `/.241`/`.243`/`.244`/`.245`/`.246`/`.247`/`.248`/`.249`/`.250` for firefox/chromium/brave/mullvad-browser/librewolf/zen/helium/chrome/edge/vivaldi respectively — `.242` was ungoogled-chromium, now removed, set via `networks.homeserver.ipv4_address` in each `compose.yml`) so firewall rules can target them by fixed address regardless of recreation. Internet access is untouched — only reaching this host's own LAN is blocked.
 
 Two independent mechanisms are needed (confirmed live, both required — neither alone covers all traffic paths):
 
 1. **`DOCKER-USER` iptables chain** — for genuine LAN devices (e.g. the router). This is the one chain Docker guarantees it never rewrites/reorders on daemon restart, unlike rules added directly to `FORWARD`. Matches the *original* (pre-NAT) destination via `conntrack --ctorigdst`, not a plain `-d` match — Docker's own DNAT for port-published containers rewrites the destination before `DOCKER-USER` ever sees the packet, so a plain match silently never fires.
-2. **firewalld rich rule, `--zone=docker` specifically** — for this host's own published dev ports (e.g. Jellyfin on `:8096`). That traffic goes through a per-port `docker-proxy` userspace relay, delivered straight to `INPUT`, never traversing `FORWARD`/`DOCKER-USER` — mechanism 1 can't see it no matter how it's written. firewalld (not a raw `iptables -I INPUT` rule) is required because this host runs it and regenerates `INPUT` from its own config on every reload, which would silently drop a raw rule. `--zone=docker` specifically is required too — Fedora's docker-ce package creates a separate `docker` firewalld zone containing every docker/`br-*` bridge interface, apart from the host's default zone; a rich rule added without `--zone` lands in the default zone and is never evaluated for bridge traffic at all.
+2. **A rule on the host firewall** (`docker/firewall.sh`: a firewalld rich rule in the `docker` zone, a prepended ufw deny, or its own nftables table `ip homeserver_lanblock`) — for this host's own published dev ports (e.g. Jellyfin on `:8096`). That traffic goes through a per-port `docker-proxy` userspace relay, delivered straight to `INPUT`, never traversing `FORWARD`/`DOCKER-USER` — mechanism 1 can't see it no matter how it's written. It goes through the firewall (not a raw `iptables -I INPUT` rule) because firewalld and ufw regenerate `INPUT` from their own config on every reload, which would silently drop a raw rule. `--zone=docker` specifically is required too — Fedora's docker-ce package creates a separate `docker` firewalld zone containing every docker/`br-*` bridge interface, apart from the host's default zone; a rich rule added without `--zone` lands in the default zone and is never evaluated for bridge traffic at all.
 
 IPv6 is deliberately not covered — confirmed live, the browser containers have no IPv6 connectivity at all (the `homeserver` Docker network is IPv4-only), so there's nothing for an IPv6 rule to restrict.
 
-**Install** — one-time, per host. Installed on the current host 2026-09-26 (10 rules, one per browser). An earlier note said it was applied 2026-08-21, but on 2026-09-26 neither `/usr/local/bin/browser-lan-block.sh` nor the unit existed here, so the browsers had no LAN isolation until then. It doesn't travel with a repo clone or a machine migration, so verify it after setting up any new host: `systemctl is-active browser-lan-block.service` and `sudo iptables -S DOCKER-USER | grep -c 172.18.255` (expect one DROP rule per browser).
+**Install** — one-time, per host. Installed on the current host 2026-09-26 (10 rules, one per browser). An earlier note said it was applied 2026-08-21, but on 2026-09-26 neither `/usr/local/bin/browser-lan-block.sh` nor the unit existed here, so the browsers had no LAN isolation until then. The LAN subnet and the host's LAN IP are detected from the default-route interface on every run (they were hardcoded as `192.168.1.0/24` / `192.168.1.7`; after the 2026-10-04 reinstall the host is `.8`, so the host-IP rule guarded the wrong address); override with `LAN_SUBNET=` / `HOST_LAN_IP=`. It doesn't travel with a repo clone or a machine migration, so verify it after setting up any new host (`make host-check`): `systemctl is-active browser-lan-block.service` and `sudo iptables -S DOCKER-USER | grep -c 172.18.255` (expect one DROP rule per browser).
 
 ```bash
+make host-browser-lan-block     # host-boot-safety.sh item 14 does the steps below; by hand:
 sudo cp services/nginx-plain/browser-lan-block.sh /usr/local/bin/browser-lan-block.sh
 sudo chmod +x /usr/local/bin/browser-lan-block.sh
 sudo cp services/nginx-plain/browser-lan-block.service /etc/systemd/system/
@@ -127,7 +128,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now browser-lan-block.service
 ```
 
-The repo copy under `/mnt/mydata/...` is not run in place — if that path is a filesystem that can't hold real Unix execute permissions (e.g. a fuseblk/NTFS mount, the same root cause as an earlier Coolify SSH-keys incident, see `SERVICE_ROLLOUT.md`), systemd fails the unit outright (`Failed at step EXEC ... Permission denied`). Installing to `/usr/local/bin/` sidesteps that regardless of what filesystem the repo itself lives on.
+The repo copy is not run in place — if the repo sits on a filesystem that can't hold real Unix execute permissions (e.g. a fuseblk/NTFS mount, the same root cause as an earlier Coolify SSH-keys incident, see `SERVICE_ROLLOUT.md`), systemd fails the unit outright (`Failed at step EXEC ... Permission denied`). Installing to `/usr/local/bin/` sidesteps that regardless of what filesystem the repo itself lives on.
 
 ```bash
 # Manual apply/undo without the systemd unit, if ever needed:
@@ -135,7 +136,7 @@ The repo copy under `/mnt/mydata/...` is not run in place — if that path is a 
 /usr/local/bin/browser-lan-block.sh undo    # remove everything the script has ever added
 ```
 
-Both subcommands are idempotent — safe to run repeatedly, safe to run `undo` even if `apply` was never run. `LAN_SUBNET`, `HOST_LAN_IP`, and `FIREWALLD_ZONE` at the top of the script are set for this host's own network — edit them first if reusing this on a different host.
+Both subcommands are idempotent — safe to run repeatedly, safe to run `undo` even if `apply` was never run. `LAN_SUBNET` and `HOST_LAN_IP` are read from the default-route interface on every run; set them in the environment to override (e.g. when the default route isn't the LAN). `FIREWALLD_ZONE` is `docker`.
 
 ## Landing page presence
 

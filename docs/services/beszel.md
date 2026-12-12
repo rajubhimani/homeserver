@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Lightweight server monitoring — CPU, memory, disk, network, and Docker container stats with alerts.
-**Port:** `8106` (host) → `8090` (container) | **Data:** `service_data/data/beszel/` | **Requires:** — | **Memory:** no hard limit set; measured idle ~42MB (hub + agent combined)
+**Port:** `8106` (host) → `8090` (container) | **Data:** `service_data/data/beszel/` | **Requires:** — | **Memory:** capped in compose.yml (added 2026-11-08): `beszel` 256M, `beszel-agent` 128M; measured idle ~42MB (hub + agent combined) 
 
 ## Setup
 
@@ -14,7 +14,7 @@ cp services/beszel/.env.example services/beszel/.env
 uv run homeserver.py dev up beszel
 ```
 
-Two containers start: `beszel` (hub, web UI + storage) and `beszel-agent` (monitors this Docker host). The agent **crash-loops** until it has a token/key pair from the hub — this is expected (`restart: unless-stopped` just keeps retrying) and stops once you pair it below.
+Two containers start: `beszel` (hub, web UI + storage) and `beszel-agent` (monitors this Docker host). Until it has a token/key pair from the hub, the agent **waits** (since 2026-12-10; it used to crash-loop): its log says `waiting for BESZEL_AGENT_KEY`, it counts as healthy, and it starts monitoring once you pair it below and restart it. This is a **local choice**: upstream's own same-host compose ([beszel-docs](https://github.com/henrygd/beszel-docs/blob/main/en/guide/parts/hub-docker-instructions.md)) starts the agent with placeholder `KEY`/`TOKEN` and has you fill them in from **Add System**, then restart, and has no waiting mode. Pairing always needs that one step in the hub. Verified on 2026-12-11: fresh install with 0 agent restarts; then paired through the hub's API (`/api/beszel/info` key + universal token), the system showed **up** with live stats.
 
 ## Connecting an agent (the step that actually makes monitoring work)
 
@@ -57,7 +57,7 @@ Everything happens in the hub web UI (`http://<ip>:8106`), confirmed against Bes
 
 ## Network monitors (0.20.0+)
 
-Pinned image: `henrygd/beszel:0.21.0` / `henrygd/beszel-agent:0.21.0-alpine` (updated 2026-10-03 from 0.20.0; 0.21.0 adds pending package updates, TLS-expiry checks on HTTPS monitors and many disk-I/O and reconnect fixes) — hub and agent should be bumped together. 0.20.0 added **Network Monitors** ("Response time monitoring from agents"): an agent periodically probes a target and reports response time + packet loss to the hub (live, plus 1h avg/min/max rollups). The hub hides the feature for agents older than 0.20.0.
+Pinned image: `henrygd/beszel:0.21.2` / `henrygd/beszel-agent:0.21.2-alpine` (0.21.2 patch taken 2026-11-19; updated 2026-10-03 from 0.20.0; 0.21.0 adds pending package updates, TLS-expiry checks on HTTPS monitors and many disk-I/O and reconnect fixes) — hub and agent should be bumped together. 0.20.0 added **Network Monitors** ("Response time monitoring from agents"): an agent periodically probes a target and reports response time + packet loss to the hub (live, plus 1h avg/min/max rollups). The hub hides the feature for agents older than 0.20.0.
 
 **The page is empty after upgrading — that's expected, not a bug.** Nothing is auto-discovered; each monitor is added by hand: Network Monitors page (or the command palette, `Ctrl+K`) → add → pick the **system** (which agent runs the probe), **protocol** (ICMP ping / TCP / HTTP(S) / DNS), **target** (+ port for TCP), and **interval**.
 
@@ -85,8 +85,8 @@ ICMP needs no extra config here: the agent runs as root with Docker's default `C
 
 The system page's S.M.A.R.T. panel ("Click on a device to view more information") shows per-disk health, temperature, power-on hours and the raw attribute table. It needs three things on `beszel-agent`, all set in `compose.yml`:
 
-- **The `:alpine` image variant** (`henrygd/beszel-agent:0.21.0-alpine`). The bare image is scratch-based with no `smartctl`, so the panel stays empty without any error. Keep the `-alpine` suffix when bumping versions.
-- **`devices:`**: each disk is passed through by its stable `/dev/disk/by-id/...` path and mapped onto an `sdX` name inside the container, so a reboot reordering `sdX` on the host can't mix up which drive is which. Pass the whole disk, never a partition (`sda`, not `sda1`). Currently mapped: WD Green 240GB SSD → `sda`. The Seagate ST2000LM015 2TB (`sdb`) was removed on 2026-10-17 when the drive left this host; to bring it back, add `- /dev/disk/by-id/ata-ST2000LM015-2E8174_ZDZEHTL0:/dev/sdb` under `devices:` once it is attached again. The USB WD My Passport 2TB is deliberately left out (see below). Find IDs for a new disk with `ls -l /dev/disk/by-id/`.
+- **The `:alpine` image variant** (`henrygd/beszel-agent:0.21.2-alpine`). The bare image is scratch-based with no `smartctl`, so the panel stays empty without any error. Keep the `-alpine` suffix when bumping versions.
+- **`devices:`**: each disk is passed through by its stable `/dev/disk/by-id/...` path and mapped onto an `sdX` name inside the container, so a reboot reordering `sdX` on the host can't mix up which drive is which. Pass the whole disk, never a partition (`sda`, not `sda1`). The disk comes from `BESZEL_SMART_DISK` in `.env` (empty = `/dev/null`, no S.M.A.R.T. data); for more disks add `- /dev/disk/by-id/<id>:/dev/sdb` lines under `devices:`. USB drives are deliberately left out (see below). Find IDs for a new disk with `ls -l /dev/disk/by-id/`.
 - **`cap_add: SYS_RAWIO`** for SATA. An NVMe drive would also need `SYS_ADMIN`, and should be mapped as `/dev/nvme0n1:/dev/nvme0` (controller path in the container, namespace device on the host).
 
 Gotchas:

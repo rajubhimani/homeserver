@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: ghostfolio-env
@@ -41,7 +41,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-ghostfolio-redis
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -50,7 +50,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: ghostfolio
-        image: ghostfolio/ghostfolio:3.77.0
+        image: ghostfolio/ghostfolio:3.104.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -98,6 +98,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 17
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
 ---
@@ -131,7 +136,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: ghostfolio-env
@@ -143,7 +148,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: ghostfolio-redis
-        image: valkey/valkey:9.1.2-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - sh
         - -c
@@ -173,5 +178,10 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 60
           failureThreshold: 10
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false

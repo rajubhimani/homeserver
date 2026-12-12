@@ -1,6 +1,6 @@
 services:
   forgejo-db:
-    image: postgres:18.6-alpine
+    image: postgres:18.7-alpine
     container_name: forgejo-db
     restart: unless-stopped
     env_file: .env
@@ -27,11 +27,15 @@ services:
       - homeserver
 
   forgejo:
-    image: codeberg.org/forgejo/forgejo:16.0.6
+    image: codeberg.org/forgejo/forgejo:16.0.7
     container_name: forgejo
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
-    environment:
+    environment: &forgejo-env
       USER_UID: 1000
       USER_GID: 1000
       FORGEJO__database__DB_TYPE: postgres
@@ -68,9 +72,39 @@ services:
     networks:
       - homeserver
 
+  # One-shot: registers this stack's runner in Forgejo from FORGEJO_RUNNER_SECRET, Forgejo's documented "offline
+  # registration" for deployments that configure both sides (docs/admin/actions/registration.md; the runner
+  # repo's examples/docker-compose/compose-forgejo-and-runner.yml does the same). No admin-UI step. Re-running it
+  # with the same secret changes nothing, so it runs on every 'up'. Exits after running; not a service.
+  forgejo-runner-register:
+    image: codeberg.org/forgejo/forgejo:16.0.7
+    container_name: forgejo-runner-register
+    deploy:
+      resources:
+        limits:
+          # One short forgejo-cli call that registers the runner and exits.
+          memory: 256M
+    restart: "no"
+    env_file: .env
+    environment: *forgejo-env
+    user: "1000:1000"
+    entrypoint: ["forgejo", "forgejo-cli", "actions", "register", "--name", "homeserver",
+                 "--secret", "${FORGEJO_RUNNER_SECRET}"]
+    volumes:
+      - ${DATA_ROOT}/app:/data
+    depends_on:
+      forgejo:
+        condition: service_healthy
+    networks:
+      - homeserver
+
   forgejo-runner:
-    image: code.forgejo.org/forgejo/runner:13.2.0
+    image: code.forgejo.org/forgejo/runner:13.3.0
     container_name: forgejo-runner
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     restart: unless-stopped
     # Image defaults to uid 1000, which can't reach the bind-mounted host docker.sock
     # (owned by root:docker on the host) -- run as root like this repo's other
@@ -79,9 +113,10 @@ services:
     environment:
       # Trailing slash matters -- must match the connection's registered url
       # exactly (Forgejo's own admin UI shows it this way).
-      FORGEJO_INSTANCE_URL: https://forgejo.${DOMAIN}/
-      RUNNER_UUID: ${RUNNER_UUID:-}
-      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      # Forgejo's internal address, as in the runner repo's compose-forgejo-and-runner.yml: no dependency on the
+      # public domain or the proxy being reachable from inside Docker.
+      FORGEJO_INSTANCE_URL: http://forgejo:3000/
+      FORGEJO_RUNNER_SECRET: ${FORGEJO_RUNNER_SECRET}
       # catthehacker/ubuntu is the standard community image for act/Forgejo/Gitea
       # runners -- it emulates GitHub's runner environment (Node ABI, curl, docker
       # CLI, build tools). Plain node:20-bookworm crashes on actions/checkout@v7's
@@ -104,7 +139,7 @@ services:
     # help text and exits 0 -- with restart:unless-stopped that loops forever and the
     # container never stays up long enough to `docker exec` a manual `register` into it.
     #
-    # This line (pinned since v13.0.0, now v13.2.0) deprecated the old `register --token <pool-token>` flow --
+    # This line (pinned since v13.0.0, now v13.2.1) deprecated the old `register --token <pool-token>` flow --
     # confirmed live: it logs "`register` has been deprecated; declare connections in
     # the runner configuration instead" on every start, and Forgejo's own "Create new
     # Runner" admin UI now generates a per-runner UUID+token pair for the
@@ -119,10 +154,11 @@ services:
       - /bin/sh
       - -c
       - |
-        if [ -z "$$RUNNER_UUID" ] || [ -z "$$RUNNER_TOKEN" ]; then
-          echo "forgejo-runner: RUNNER_UUID/RUNNER_TOKEN unset -- set them in services/forgejo/.env (get both from https://forgejo.${DOMAIN}/-/admin/actions/runners, 'Create new Runner')" >&2
-          exit 1
-        fi
+        # Forgejo's offline registration: the first 16 characters of the secret, hex-encoded, are the runner's UUID;
+        # the whole secret is its token (docs/admin/actions/registration.md, "Offline registration").
+        RUNNER_UUID=$$(printf %s "$$FORGEJO_RUNNER_SECRET" | head -c 16 | od -An -tx1 | tr -d ' \n' |
+          sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/')
+        RUNNER_TOKEN=$$FORGEJO_RUNNER_SECRET
         LABELS_YAML=$$(echo "$$RUNNER_LABELS" | tr ',' '\n' | sed 's/^/            - "/; s/$/"/')
         # forgejo-runner itself has the host docker.sock (below), but each job
         # runs in its own separate sibling container that does NOT inherit it --
@@ -166,8 +202,8 @@ services:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - ${FORGEJO_RUNNER_DATA_ROOT}:/data
     depends_on:
-      forgejo:
-        condition: service_healthy
+      forgejo-runner-register:
+        condition: service_completed_successfully
     networks:
       - homeserver
 

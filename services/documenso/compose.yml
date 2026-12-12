@@ -10,8 +10,12 @@ services:
   # cert.p12 -- that's a real file the user must provide (see docs/
   # services/documenso.md), not something to mkdir a directory over.
   documenso-permissions:
-    image: alpine:3.24.2
+    image: alpine:3.25.0
     container_name: documenso-permissions
+    deploy:
+      resources:
+        limits:
+          memory: 64M
     restart: "no"
     user: "0:0"
     volumes:
@@ -19,8 +23,12 @@ services:
     command: sh -c "mkdir -p /documenso-data && chown -R 1001:65533 /documenso-data"
 
   documenso:
-    image: documenso/documenso:v2.19.0
+    image: documenso/documenso:v2.22.0
     container_name: documenso
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:

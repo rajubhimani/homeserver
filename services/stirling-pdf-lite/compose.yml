@@ -1,7 +1,11 @@
 services:
   stirling-pdf-lite:
-    image: stirlingtools/stirling-pdf:3.0.2-ultra-lite
+    image: stirlingtools/stirling-pdf:3.5.0-ultra-lite
     container_name: stirling-pdf-lite
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     restart: unless-stopped
     env_file: .env
     environment:

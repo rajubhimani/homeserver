@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.2
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: nocodb-env
@@ -42,7 +42,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: nocodb
-        image: nocodb/nocodb:2026.09.1
+        image: nocodb/nocodb:2026.11.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -90,6 +90,11 @@ spec:
           timeoutSeconds: 10
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 1Gi
         volumeMounts:
         - name: v-nocodb-data
           mountPath: /usr/app/data

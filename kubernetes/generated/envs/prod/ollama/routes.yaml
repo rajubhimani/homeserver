@@ -12,7 +12,7 @@ spec:
   - name: homeserver-gateway
     namespace: infra
   hostnames:
-  - ollama.prajnatech.in
+  - ollama.yourdomain.com
   rules:
   - matches:
     - path:
