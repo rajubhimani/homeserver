@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: penpot-env
@@ -41,7 +41,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: penpot-permissions
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -58,7 +58,7 @@ spec:
           mountPath: /penpot-assets
           subPath: assets
       - name: wait-penpot-redis
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -67,7 +67,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: penpot-backend
-        image: penpotapp/backend:2.19.5
+        image: penpotapp/backend:2.20.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -166,7 +166,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         envFrom:
         - secretRef:
             name: penpot-env
@@ -177,7 +177,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-penpot-redis
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -186,7 +186,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: penpot-exporter
-        image: penpotapp/exporter:2.19.5
+        image: penpotapp/exporter:2.20.0
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -237,11 +237,16 @@ spec:
           type: RuntimeDefault
       containers:
       - name: penpot-frontend
-        image: penpotapp/frontend:2.19.5
+        image: penpotapp/frontend:2.20.0
         envFrom:
         - configMapRef:
             name: homeserver-root
         env:
+        - name: PENPOT_FLAGS
+          valueFrom:
+            secretKeyRef:
+              name: penpot-env
+              key: PENPOT_FLAGS
         - name: PENPOT_PUBLIC_URI
           value: https://penpot.$(DOMAIN)
         ports:
@@ -324,7 +329,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: penpot-redis
-        image: valkey/valkey:9.1.4-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - valkey-server
         - --maxmemory

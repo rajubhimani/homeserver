@@ -21,7 +21,7 @@ uv run homeserver.py dev logs open-webui
 uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 ```
 
-`homeserver.py` is the only entrypoint (Python standard library only). The `Makefile` wraps it in short single-purpose commands (`make up-core`, `make up s=nextcloud`, `make host-firewall`, `make models-pull`). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
+`homeserver.py` is the only entrypoint (Python standard library only). The `Makefile` wraps it in short single-purpose commands (`make up-core`, `make up s=nextcloud`, `make host-firewall`, `make models-pull`). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). `make setup` asks five questions (who, how you reach it, where data lives, what you want it to do, real email or not), writes every `.env` with passwords generated and starts your stack: [docs/18-guided-setup.md](docs/18-guided-setup.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
 
 ## How it is organised
 

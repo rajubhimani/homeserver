@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -38,7 +38,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: firefly-permissions
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -60,7 +60,7 @@ spec:
           subPath: storage
       containers:
       - name: firefly
-        image: fireflyiii/core:version-6.7.14
+        image: fireflyiii/core:version-6.7.15
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -181,7 +181,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -190,7 +190,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: firefly-cron
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         args:
         - sh
         - -c
@@ -241,7 +241,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-firefly
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -250,7 +250,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: firefly-importer
-        image: fireflyiii/data-importer:version-2.3.7
+        image: fireflyiii/data-importer:version-2.3.10
         envFrom:
         - configMapRef:
             name: homeserver-root

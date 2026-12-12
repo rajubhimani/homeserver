@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** An event-streaming broker for your own projects: durable, replayable logs with many independent consumers. Not a web app: no landing card, no public hostname.
-**Port:** `9092` (host) → `9092` (container) | **Data:** named volume `kafka-data` | **Tier:** extra | **Requires:** nothing (KRaft, no ZooKeeper)
+**Port:** `9092` (host) → `9092` (container) | **Data:** named volume `kafka-data` (plus the empty `kafka-secrets` and `kafka-file-config`, see Notes) | **Tier:** extra | **Requires:** nothing (KRaft, no ZooKeeper)
 
 ## When to use it (and when not)
 
@@ -61,7 +61,8 @@ docker exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server lo
 
 - Plaintext, no authentication: the ports are reachable only from the host (and WireGuard in prod) and never opened on the router. Do not publish `9092` beyond that. Add SASL if you ever need to.
 - No web UI is included. A browser UI such as `kafka-ui` can be added later if wanted.
-- Data lives in a named volume, so the `down` auto-snapshot does not archive it.
+- Data lives in the named volume `kafka-data`. Snapshots archive every named volume of a service (`backup_service` in homeserver.py), so `down` and `backup` include it; an earlier note here said the opposite.
+- The image also declares `/etc/kafka/secrets` (SSL files) and `/mnt/shared/config` (property files for Kafka's "file input" config) as volumes ([docker/examples/README.md](https://github.com/apache/kafka/blob/trunk/docker/examples/README.md)). This stack uses neither, so they stay empty. Since 2026-12-11 they are the named volumes `kafka-secrets` and `kafka-file-config`, because the stack uses only named volumes. Before that, each start left two nameless volumes behind; the live test found them.
 
 ## Memory limits
 

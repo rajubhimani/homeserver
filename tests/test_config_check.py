@@ -363,3 +363,30 @@ def test_every_example_passes_its_own_rules_apart_from_placeholders():
             bad += [f"{example.parent.name}: {key} {p}" for c, a in spec.rules
                     if c is not hs.Check.PATH_EXISTS and (p := hs.rule_problem(c, a, spec.example, None))]
     assert not bad, "\n".join(bad)
+
+
+# Rules that constrain what a value looks like. Secrets get len=/min-len=/pattern=; a placeholder that isn't a
+# secret (an email, a group id) is covered by its format rule.
+VALUE_RULES = frozenset({hs.Check.LEN, hs.Check.MIN_LEN, hs.Check.PATTERN, hs.Check.INT, hs.Check.EMAIL,
+                         hs.Check.URL, hs.Check.IP, hs.Check.PORT, hs.Check.HEX, hs.Check.ONE_OF})
+
+
+def test_every_value_the_user_fills_in_has_a_rule_beyond_required():
+    # A placeholder value marks something the user supplies, mostly secrets (password, key, token). `required`
+    # alone would let "123" through, so each one also needs a strength or format rule (docs/10-new-services.md).
+    bad = []
+    for example in sorted([REPO / ".env.example", *REPO.glob("services/*/.env.example")]):
+        for key, spec in hs.env_schema(example).items():
+            if hs.PLACEHOLDER_TEXT.search(spec.example) and not any(c in VALUE_RULES for c, _ in spec.rules):
+                bad.append(f"{example.parent.name}: {key}")
+    assert not bad, "placeholder keys with only `required`:\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize(("check", "arg", "value"), [
+    (hs.Check.MIN_LEN, "32", "short-password"),
+    (hs.Check.PATTERN, "base64:[A-Za-z0-9+/]{43}=", "base64:tooshort="),
+    (hs.Check.PATTERN, r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "not-a-jwt"),
+    (hs.Check.PATTERN, "tk_[A-Za-z0-9]{29}", "tk_short"),
+])
+def test_weak_or_malformed_secrets_are_refused(check, arg, value):
+    assert hs.rule_problem(check, arg, value, None)

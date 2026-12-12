@@ -198,7 +198,7 @@ Same layout as Docker: apps above CORE share one Postgres and one MariaDB; CORE 
 
 | Docker | Kubernetes | Operator |
 |---|---|---|
-| `shared-postgres` container (`postgres:18.6`) | CloudNativePG `Cluster` `shared-postgres` (PostgreSQL 18.6, same settings from the Compose `command`), plus a Service named `shared-postgres` | [CloudNativePG](https://cloudnative-pg.io) 1.30 |
+| `shared-postgres` container (`postgres:18.7`) | CloudNativePG `Cluster` `shared-postgres` (PostgreSQL 18.7, same settings from the Compose `command`), plus a Service named `shared-postgres` | [CloudNativePG](https://cloudnative-pg.io) 1.30 |
 | `shared-mariadb` container (`mariadb:11.8`) | `MariaDB` `shared-mariadb`, the same official image and `my.cnf` settings | [mariadb-operator](https://github.com/mariadb-operator/mariadb-operator) 26.10 |
 | `homeserver.py` creates each app's login and database on `up` (`provision_shared_db`) | generated `DatabaseRole` + `Database` (Postgres), or `User` + `Database` + `Grant` (MariaDB), from the same `services.json` `shared_db` entries | — |
 

@@ -3,7 +3,7 @@
 # see docs/services/shared-postgres.md.
 services:
   plane-redis:
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: plane-redis
     deploy:
       resources:
@@ -22,7 +22,7 @@ services:
       - homeserver
 
   plane-mq:
-    image: rabbitmq:4.3.7-alpine
+    image: rabbitmq:4.4.1-alpine
     container_name: plane-mq
     deploy:
       resources:
@@ -36,6 +36,8 @@ services:
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-plane}
     volumes:
       - plane-rabbitmq-alpine:/var/lib/rabbitmq
+      # permits transient_nonexcl_queues for Plane's Celery worker; see the file's comment
+      - ./rabbitmq/90-deprecated-features.conf:/etc/rabbitmq/conf.d/90-deprecated-features.conf:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
       interval: 15s
@@ -128,7 +130,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 300s  # first-run migrations take ~3 min on a slow CPU (the API waits for them); the 60s
+                           # used before marked it unhealthy just before it served (2026-12-11 re-test)
     networks:
       - homeserver
 

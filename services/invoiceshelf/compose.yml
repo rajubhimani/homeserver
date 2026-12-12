@@ -3,7 +3,7 @@
 # see docs/services/shared-mariadb.md.
 services:
   invoiceshelf:
-    image: invoiceshelf/invoiceshelf:2.4.8
+    image: invoiceshelf/invoiceshelf:2.4.9
     container_name: invoiceshelf
     deploy:
       resources:

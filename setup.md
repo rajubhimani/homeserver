@@ -128,6 +128,8 @@ Cloudflare handles TLS. Internal traffic is plain HTTP.
 
 ## Setup path
 
+**Guided:** once Docker and the drives are ready, `make setup` asks five questions, writes every `.env` and starts what you picked: [18 — Guided setup](docs/18-guided-setup.md).
+
 **Shortest route:** [INSTALL.md](INSTALL.md) walks the whole install with one `make` command per step and links back to the docs below.
 
 Go through these in order. Each doc links to the next.

@@ -34,11 +34,18 @@ data:
           "icon": "green",
           "svg": "<path d=\"M3 14 L3 9 M7 14 L7 5 M11 14 L11 8 M15 14 L15 3\" stroke=\"#1E7A2E\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
           "desc": "Lightweight server monitoring. CPU, memory, disk, and Docker container stats with alerts.",
-          "replaces": "Netdata / Datadog"
+          "replaces": "Netdata / Datadog",
+          "first_run": {
+            "port": 8106,
+            "path": "/api/beszel/first-run",
+            "done_false": "firstRun"
+          },
+          "idle_mb": 42
         },
         {
           "slug": "cloudflared",
-          "tier": "min"
+          "tier": "min",
+          "idle_mb": 38
         },
         {
           "slug": "acme",
@@ -55,7 +62,13 @@ data:
           "category": "system",
           "icon": "blue",
           "svg": "<rect x=\"2\" y=\"4\" width=\"14\" height=\"10\" rx=\"2\" stroke=\"#185FA5\" stroke-width=\"1.4\"/> <circle cx=\"6\" cy=\"9\" r=\"1.5\" fill=\"#185FA5\"/> <path d=\"M9 7 L9 11 M12 7 L12 11\" stroke=\"#185FA5\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
-          "desc": "Docker container management UI. Inspect, start/stop, and manage all containers from the browser."
+          "desc": "Docker container management UI. Inspect, start/stop, and manage all containers from the browser.",
+          "first_run": {
+            "port": 9000,
+            "path": "/api/users/admin/check",
+            "done_status": 204
+          },
+          "idle_mb": 38
         },
         {
           "slug": "docs",
@@ -79,7 +92,10 @@ data:
           "icon": "yellow",
           "svg": "<path d=\"M9 2.5 a3 3 0 0 0 -3 3 v2.5 l-1.5 2.5 h9 l-1.5 -2.5 v-2.5 a3 3 0 0 0 -3 -3 Z\" stroke=\"#8A7A04\" stroke-width=\"1.4\" stroke-linejoin=\"round\"/> <path d=\"M7.5 12.5 a1.5 1.5 0 0 0 3 0\" stroke=\"#8A7A04\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
           "desc": "Self-hosted push notifications. Scripts and services curl a message straight to your phone.",
-          "replaces": "Pushover / Pushbullet"
+          "replaces": "Pushover / Pushbullet",
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "uptime-kuma",
@@ -89,7 +105,11 @@ data:
           "icon": "yellow",
           "svg": "<circle cx=\"9\" cy=\"9\" r=\"6\" stroke=\"#8A7A04\" stroke-width=\"1.4\"/> <path d=\"M9 5 L9 9\" stroke=\"#8A7A04\" stroke-width=\"1.4\" stroke-linecap=\"round\"/> <circle cx=\"9\" cy=\"12\" r=\"1\" fill=\"#8A7A04\"/>",
           "desc": "Monitor all your services and get alerted when something goes down. Self-hosted uptime tracking.",
-          "replaces": "Pingdom"
+          "replaces": "Pingdom",
+          "uses": [
+            "ntfy"
+          ],
+          "idle_mb": 56
         },
         {
           "slug": "adguard-home",
@@ -99,7 +119,11 @@ data:
           "icon": "green",
           "svg": "<path d=\"M9 2 L15 4.5 V9 c0 4 -2.5 6.5 -6 7 c-3.5 -0.5 -6 -3 -6 -7 V4.5 Z\" stroke=\"#2E7D32\" stroke-width=\"1.4\" stroke-linejoin=\"round\"/> <path d=\"M6.5 9 L8.2 10.7 L11.5 7\" stroke=\"#2E7D32\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
           "desc": "Network-wide DNS ad/tracker blocking. DNS itself is LAN-only (port 53) - this links to the admin panel.",
-          "replaces": "Pi-hole"
+          "replaces": "Pi-hole",
+          "uses": [
+            "ntfy"
+          ],
+          "idle_mb": 57
         },
         {
           "slug": "authentik",
@@ -115,7 +139,11 @@ data:
             "authentik-server": "28M",
             "authentik-worker": "12M",
             "authentik-db": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 354
         },
         {
           "slug": "vaultwarden",
@@ -129,7 +157,11 @@ data:
           "replaces": "1Password / LastPass",
           "per_user_memory": {
             "vaultwarden": "4M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 14
         },
         {
           "slug": "firefly",
@@ -143,6 +175,13 @@ data:
           "replaces": "YNAB / Mint",
           "per_user_memory": {
             "firefly": "8M"
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 141,
+          "pairs_with": {
+            "ghostfolio": "investment tracking that feeds Firefly III's net worth (docs/services/ghostfolio.md)"
           }
         },
         {
@@ -169,11 +208,13 @@ data:
             "immich-server": "32M",
             "immich-machine-learning": "16M",
             "immich-database": "16M"
-          }
+          },
+          "idle_mb": 531
         },
         {
           "slug": "clamav",
-          "tier": "core"
+          "tier": "core",
+          "idle_mb": 950
         },
         {
           "slug": "nextcloud",
@@ -189,7 +230,46 @@ data:
             "nextcloud-cron": "16M",
             "nextcloud-db": "8M",
             "nextcloud-redis": "4M"
-          }
+          },
+          "comes_with": [
+            "clamav",
+            "onlyoffice",
+            "whiteboard"
+          ],
+          "unhook": {
+            "clamav": [
+              "runuser",
+              "-u",
+              "www-data",
+              "--",
+              "php",
+              "occ",
+              "app:disable",
+              "files_antivirus"
+            ],
+            "onlyoffice": [
+              "runuser",
+              "-u",
+              "www-data",
+              "--",
+              "php",
+              "occ",
+              "app:disable",
+              "onlyoffice"
+            ],
+            "whiteboard": [
+              "runuser",
+              "-u",
+              "www-data",
+              "--",
+              "php",
+              "occ",
+              "app:disable",
+              "whiteboard"
+            ]
+          },
+          "idle_mb": 181,
+          "after_start": "services/nextcloud/configure-family-apps.py"
         },
         {
           "slug": "onlyoffice",
@@ -203,7 +283,8 @@ data:
           "replaces": "Microsoft Office",
           "per_user_memory": {
             "onlyoffice": "48M"
-          }
+          },
+          "idle_mb": 434
         },
         {
           "slug": "whiteboard",
@@ -214,7 +295,11 @@ data:
           "icon": "teal",
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"10\" rx=\"1.5\" stroke=\"#0F6E56\" stroke-width=\"1.4\"/> <path d=\"M4.5 9.5 Q7 6 9 9 T13.5 6.5\" stroke=\"#0F6E56\" stroke-width=\"1.4\" stroke-linecap=\"round\" fill=\"none\"/> <path d=\"M7 15 L11 15\" stroke=\"#0F6E56\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
           "desc": "Infinite-canvas whiteboard for sketching and diagramming together in real time, built into Nextcloud — a self-hosted Miro alternative.",
-          "replaces": "Miro"
+          "replaces": "Miro",
+          "needs": [
+            "nextcloud"
+          ],
+          "idle_mb": 110
         },
         {
           "slug": "jellyfin",
@@ -227,7 +312,8 @@ data:
           "replaces": "Netflix / Plex",
           "per_user_memory": {
             "jellyfin": "48M"
-          }
+          },
+          "idle_mb": 65
         },
         {
           "slug": "forgejo",
@@ -242,7 +328,11 @@ data:
           "per_user_memory": {
             "forgejo": "16M",
             "forgejo-db": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 96
         },
         {
           "slug": "wg-easy",
@@ -264,7 +354,8 @@ data:
           "icon": "gray",
           "svg": "<path d=\"M3 9 a6 6 0 1 1 3 5.2\" stroke=\"#4A4A4A\" stroke-width=\"1.4\" stroke-linecap=\"round\"/> <path d=\"M3 9 L3 12.5 L6.5 12.5\" stroke=\"#4A4A4A\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
           "desc": "Sync your command-line history across all your machines and search it with context (folder, exit code) - like browser history, but for your terminal.",
-          "replaces": "plain bash/zsh history file"
+          "replaces": "plain bash/zsh history file",
+          "idle_mb": 27
         },
         {
           "slug": "guacamole",
@@ -278,7 +369,8 @@ data:
           "per_user_memory": {
             "guacd": "48M",
             "guacamole": "16M"
-          }
+          },
+          "idle_mb": 217
         },
         {
           "slug": "it-tools",
@@ -289,7 +381,8 @@ data:
           "icon": "blue",
           "svg": "<path d=\"M11 2.5 a3 3 0 0 0 -3.9 3.9 L2.5 11 l1.5 1.5 l0.7 -0.7 l1 1 l0.8 -0.8 l-1 -1 l1.9 -1.9 a3 3 0 0 0 3.9 -3.9 l-2 2 l-1.4 -1.4 Z\" stroke=\"#1565C0\" stroke-width=\"1.3\" stroke-linejoin=\"round\"/>",
           "desc": "~80 browser-only dev utilities in one place: JWT decoder, cron parser, hash/UUID/base64, regex tester.",
-          "replaces": "assorted sketchy websites"
+          "replaces": "assorted sketchy websites",
+          "idle_mb": 6
         },
         {
           "slug": "mailpit",
@@ -313,7 +406,11 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#A83535\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#A83535\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#A83535\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#A83535\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "brave/",
-          "desc": "Privacy-focused, ad-blocking-by-default remote browser. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Privacy-focused, ad-blocking-by-default remote browser. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 442
         },
         {
           "slug": "chromium",
@@ -326,7 +423,11 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#1565C0\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#1565C0\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#1565C0\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#1565C0\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "chromium/",
-          "desc": "Remote Chromium - for sites/tools that specifically need Chrome/Chromium. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Remote Chromium - for sites/tools that specifically need Chrome/Chromium. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 263
         },
         {
           "slug": "coolify",
@@ -337,7 +438,11 @@ data:
           "icon": "blue",
           "svg": "<path d=\"M9 2 L15 5.5 L15 12.5 L9 16 L3 12.5 L3 5.5 Z\" stroke=\"#1565C0\" stroke-width=\"1.4\" stroke-linejoin=\"round\"/> <path d=\"M6.5 8.5 L8 10 L11.5 6.5\" stroke=\"#1565C0\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
           "desc": "Deploy your own apps and websites from a Git repo with one click - a self-hosted alternative to Vercel or Heroku.",
-          "replaces": "Vercel / Heroku"
+          "replaces": "Vercel / Heroku",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 470
         },
         {
           "slug": "excalidraw",
@@ -348,7 +453,11 @@ data:
           "icon": "purple",
           "svg": "<path d=\"M3 14 L6 14.5 L13.5 7 a1.2 1.2 0 0 0 0 -1.7 l-0.8 -0.8 a1.2 1.2 0 0 0 -1.7 0 L3.5 12 Z\" stroke=\"#6B35B5\" stroke-width=\"1.3\" stroke-linejoin=\"round\"/>",
           "desc": "Hand-drawn-style whiteboard for diagrams and sketches. Local-only by default, no server-side storage.",
-          "replaces": "draw.io / Miro"
+          "replaces": "draw.io / Miro",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 10
         },
         {
           "slug": "firefox",
@@ -361,7 +470,11 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#A85C04\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#A85C04\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#A85C04\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#A85C04\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "firefox/",
-          "desc": "General-purpose remote Firefox - part of the Browser Hub, one login for all ten browsers here."
+          "desc": "General-purpose remote Firefox - part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 207
         },
         {
           "slug": "mullvad-browser",
@@ -374,7 +487,11 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#0F6E56\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#0F6E56\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#0F6E56\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#0F6E56\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "mullvad-browser/",
-          "desc": "Hardened, anti-fingerprinting Firefox fork built with the Tor Project - does not itself route traffic through the Tor network. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Hardened, anti-fingerprinting Firefox fork built with the Tor Project - does not itself route traffic through the Tor network. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 418
         },
         {
           "slug": "librewolf",
@@ -387,7 +504,10 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#6B35B5\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#6B35B5\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#6B35B5\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#6B35B5\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "librewolf/",
-          "desc": "Privacy-hardened Firefox fork with telemetry removed and uBlock Origin built in. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Privacy-hardened Firefox fork with telemetry removed and uBlock Origin built in. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "zen",
@@ -400,7 +520,10 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#A5356B\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#A5356B\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#A5356B\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#A5356B\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "zen/",
-          "desc": "Firefox-based browser with vertical tabs, split view and a clean, modern layout. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Firefox-based browser with vertical tabs, split view and a clean, modern layout. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "helium",
@@ -413,7 +536,10 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#8A6D00\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#8A6D00\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#8A6D00\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#8A6D00\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "helium/",
-          "desc": "Privacy-first Chromium-based browser with ad-blocking built in and Google services stripped out. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Privacy-first Chromium-based browser with ad-blocking built in and Google services stripped out. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "chrome",
@@ -426,7 +552,10 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#185FA5\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#185FA5\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#185FA5\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#185FA5\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "chrome/",
-          "desc": "The official Google Chrome, for sites that only work properly in Chrome. Sends usage data to Google - use it for compatibility, not everyday privacy. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "The official Google Chrome, for sites that only work properly in Chrome. Sends usage data to Google - use it for compatibility, not everyday privacy. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "edge",
@@ -439,7 +568,10 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#00695C\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#00695C\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#00695C\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#00695C\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "edge/",
-          "desc": "The official Microsoft Edge, for Microsoft 365 and sites that insist on Edge. Sends usage data to Microsoft - use it for compatibility, not everyday privacy. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "The official Microsoft Edge, for Microsoft 365 and sites that insist on Edge. Sends usage data to Microsoft - use it for compatibility, not everyday privacy. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "vivaldi",
@@ -452,7 +584,10 @@ data:
           "svg": "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"1.5\" stroke=\"#8A1F1F\" stroke-width=\"1.4\"/> <path d=\"M2 6.5 h14\" stroke=\"#8A1F1F\" stroke-width=\"1.4\"/> <circle cx=\"9\" cy=\"10.5\" r=\"3\" stroke=\"#8A1F1F\" stroke-width=\"1.2\"/> <path d=\"M6 10.5 h6 M9 7.5 v6\" stroke=\"#8A1F1F\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
           "sub": "browser",
           "path": "vivaldi/",
-          "desc": "Power-user Chromium browser with tab stacking, built-in mail and calendar, and heavy customisation. Part of the Browser Hub, one login for all ten browsers here."
+          "desc": "Power-user Chromium browser with tab stacking, built-in mail and calendar, and heavy customisation. Part of the Browser Hub, one login for all ten browsers here.",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "browser",
@@ -481,6 +616,14 @@ data:
           "per_user_memory": {
             "karakeep": "8M",
             "karakeep-chrome": "16M"
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 263,
+          "pairs_with": {
+            "ollama": "AI tags for saved pages, without paying for OpenAI (services/karakeep/.env: OPENAI_BASE_URL=http://ollama:11434/v1)",
+            "miniflux": "news feeds that send articles here with one key (Miniflux: Settings > Integrations)"
           }
         },
         {
@@ -495,7 +638,11 @@ data:
           "replaces": "Sortly",
           "per_user_memory": {
             "homebox": "4M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 26
         },
         {
           "slug": "silverbullet",
@@ -506,7 +653,8 @@ data:
           "icon": "gray",
           "svg": "<circle cx=\"9\" cy=\"9\" r=\"6.5\" stroke=\"#4A4A4A\" stroke-width=\"1.4\"/> <path d=\"M9 5.5 L9 9 L11.5 10.5\" stroke=\"#4A4A4A\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
           "desc": "Markdown notes with a query language over your own space. Lightweight, single space.",
-          "replaces": "Obsidian (self-hosted)"
+          "replaces": "Obsidian (self-hosted)",
+          "idle_mb": 2
         },
         {
           "slug": "code-server",
@@ -517,7 +665,10 @@ data:
           "icon": "blue",
           "svg": "<path d=\"M6.5 5 L2.5 9 L6.5 13 M11.5 5 L15.5 9 L11.5 13\" stroke=\"#185FA5\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
           "desc": "Full VS Code in your browser, running on this server: edit, run and debug your projects from any device.",
-          "replaces": "GitHub Codespaces"
+          "replaces": "GitHub Codespaces",
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "syncthing",
@@ -530,7 +681,8 @@ data:
           "replaces": "Dropbox Sync",
           "per_user_memory": {
             "syncthing": "16M"
-          }
+          },
+          "idle_mb": 25
         },
         {
           "slug": "trilium",
@@ -541,7 +693,8 @@ data:
           "icon": "blue",
           "svg": "<path d=\"M9 2 L9 16 M9 2 L4 5 L4 11 L9 14 M9 2 L14 5 L14 11 L9 14\" stroke=\"#1565C0\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
           "desc": "Hierarchical, scriptable notes with attributes and relations. A personal wiki + database hybrid.",
-          "replaces": "Personal wiki / Evernote"
+          "replaces": "Personal wiki / Evernote",
+          "idle_mb": 118
         },
         {
           "slug": "wallabag",
@@ -561,6 +714,13 @@ data:
           },
           "per_user_memory": {
             "wallabag": "8M"
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 50,
+          "pairs_with": {
+            "miniflux": "news feeds that send articles here with one key (Miniflux: Settings > Integrations)"
           }
         },
         {
@@ -603,7 +763,11 @@ data:
           },
           "per_user_memory": {
             "vikunja": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 52
         },
         {
           "slug": "appflowy",
@@ -618,7 +782,11 @@ data:
           "per_user_memory": {
             "appflowy-cloud": "16M",
             "appflowy-db": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 509
         },
         {
           "slug": "plane",
@@ -640,7 +808,8 @@ data:
             "plane-api": "16M",
             "plane-worker": "16M",
             "plane-web": "8M"
-          }
+          },
+          "idle_mb": 709
         },
         {
           "slug": "calcom",
@@ -660,7 +829,11 @@ data:
           },
           "per_user_memory": {
             "calcom": "16M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 852
         },
         {
           "slug": "listmonk",
@@ -677,7 +850,8 @@ data:
             "db": "POSTGRES_DB",
             "user": "POSTGRES_USER",
             "password": "POSTGRES_PASSWORD"
-          }
+          },
+          "idle_mb": 53
         },
         {
           "slug": "miniflux",
@@ -697,6 +871,11 @@ data:
           },
           "per_user_memory": {
             "miniflux": "4M"
+          },
+          "idle_mb": 13,
+          "pairs_with": {
+            "wallabag": "save an article from your feeds with one key (Miniflux: Settings > Integrations; set INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 in services/miniflux/.env)",
+            "karakeep": "save an article from your feeds with one key (Miniflux: Settings > Integrations; set INTEGRATION_ALLOW_PRIVATE_NETWORKS=1 in services/miniflux/.env)"
           }
         },
         {
@@ -713,7 +892,10 @@ data:
             "db": "POSTGRES_DB",
             "user": "POSTGRES_USER",
             "password": "POSTGRES_PASSWORD"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "dagster",
@@ -729,7 +911,10 @@ data:
             "db": "DAGSTER_POSTGRES_DB",
             "user": "DAGSTER_POSTGRES_USER",
             "password": "DAGSTER_POSTGRES_PASSWORD"
-          }
+          },
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "temporal",
@@ -748,7 +933,10 @@ data:
             "extra_dbs": [
               "temporal_visibility"
             ]
-          }
+          },
+          "needs": [
+            "authentik"
+          ]
         },
         {
           "slug": "ollama",
@@ -758,7 +946,14 @@ data:
           "subcategory": "ai",
           "icon": "gray",
           "svg": "<path d=\"M5 7 L5 4 L7 6 M13 7 L13 4 L11 6\" stroke=\"#4A4A4A\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <rect x=\"4\" y=\"7\" width=\"10\" height=\"8\" rx=\"3\" stroke=\"#4A4A4A\" stroke-width=\"1.4\"/> <circle cx=\"7\" cy=\"11\" r=\"0.8\" fill=\"#4A4A4A\"/> <circle cx=\"11\" cy=\"11\" r=\"0.8\" fill=\"#4A4A4A\"/>",
-          "desc": "Runs large language models locally and serves them to Open WebUI over the internal network — the actual AI engine behind the chat interface. Also reachable directly (behind login) for other tools that speak the Ollama API."
+          "desc": "Runs large language models locally and serves them to Open WebUI over the internal network — the actual AI engine behind the chat interface. Also reachable directly (behind login) for other tools that speak the Ollama API.",
+          "needs": [
+            "authentik"
+          ],
+          "pairs_with": {
+            "karakeep": "AI tags for saved pages (services/karakeep/.env: OPENAI_BASE_URL=http://ollama:11434/v1)",
+            "n8n": "an AI step inside workflows"
+          }
         },
         {
           "slug": "open-webui",
@@ -792,6 +987,13 @@ data:
           },
           "per_user_memory": {
             "n8n": "16M"
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 321,
+          "pairs_with": {
+            "ollama": "an AI step inside workflows, on this server"
           }
         },
         {
@@ -809,7 +1011,11 @@ data:
             "db": "POSTGRES_DB",
             "user": "POSTGRES_USER",
             "password": "POSTGRES_PASSWORD"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 218
         },
         {
           "slug": "observability",
@@ -823,7 +1029,10 @@ data:
           "sub": "grafana",
           "per_user_memory": {
             "grafana": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "dockge",
@@ -832,7 +1041,8 @@ data:
           "category": "system",
           "icon": "orange",
           "svg": "<rect x=\"2\" y=\"4\" width=\"14\" height=\"10\" rx=\"2\" stroke=\"#A85C04\" stroke-width=\"1.4\"/> <path d=\"M5 8 L5 11 M8 6 L8 11 M11 8 L11 11 M14 9 L14 11\" stroke=\"#A85C04\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
-          "desc": "Fancy Docker Compose stack manager. Deploy and manage stacks via a clean web UI."
+          "desc": "Fancy Docker Compose stack manager. Deploy and manage stacks via a clean web UI.",
+          "idle_mb": 132
         },
         {
           "slug": "dozzle",
@@ -841,7 +1051,11 @@ data:
           "category": "system",
           "icon": "gray",
           "svg": "<rect x=\"2\" y=\"4\" width=\"14\" height=\"10\" rx=\"2\" stroke=\"#555555\" stroke-width=\"1.4\"/> <path d=\"M5 8 L8 11 L13 7\" stroke=\"#555555\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-          "desc": "Real-time Docker container log viewer in the browser. Quickly tail logs from any running container."
+          "desc": "Real-time Docker container log viewer in the browser. Quickly tail logs from any running container.",
+          "needs": [
+            "authentik"
+          ],
+          "idle_mb": 50
         },
         {
           "slug": "paperless",
@@ -861,7 +1075,11 @@ data:
           },
           "per_user_memory": {
             "paperless": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 582
         },
         {
           "slug": "bookstack",
@@ -881,7 +1099,10 @@ data:
           },
           "per_user_memory": {
             "bookstack": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "audiobookshelf",
@@ -891,7 +1112,8 @@ data:
           "icon": "purple",
           "svg": "<rect x=\"3\" y=\"3\" width=\"12\" height=\"12\" rx=\"2\" stroke=\"#6B35B5\" stroke-width=\"1.4\"/> <path d=\"M7 7 L7 11 M9 6 L9 12 M11 8 L11 11\" stroke=\"#6B35B5\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
           "desc": "Self-hosted audiobook and podcast server. Stream from anywhere with the mobile app.",
-          "replaces": "Audible"
+          "replaces": "Audible",
+          "idle_mb": 36
         },
         {
           "slug": "mealie",
@@ -911,7 +1133,11 @@ data:
           },
           "per_user_memory": {
             "mealie": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 329
         },
         {
           "slug": "supabase",
@@ -922,7 +1148,10 @@ data:
           "icon": "green",
           "svg": "<path d=\"M10 2 L4 10 L8.5 10 L8 16 L14 8 L9.5 8 Z\" stroke=\"#2E7D32\" stroke-width=\"1.3\" stroke-linejoin=\"round\"/>",
           "desc": "Self-hosted backend for building apps - database, user logins, file storage, and live data updates in one place. A self-hosted alternative to Firebase.",
-          "replaces": "Firebase"
+          "replaces": "Firebase",
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "valkey",
@@ -950,7 +1179,10 @@ data:
           },
           "per_user_memory": {
             "nocodb": "16M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "outline",
@@ -970,7 +1202,10 @@ data:
           },
           "per_user_memory": {
             "outline": "16M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "penpot",
@@ -991,7 +1226,10 @@ data:
           "per_user_memory": {
             "penpot-backend": "32M",
             "penpot-exporter": "16M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "documenso",
@@ -1011,7 +1249,10 @@ data:
           },
           "per_user_memory": {
             "documenso": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "invoiceshelf",
@@ -1028,7 +1269,8 @@ data:
             "db": "MYSQL_DATABASE",
             "user": "MYSQL_USER",
             "password": "MYSQL_PASSWORD"
-          }
+          },
+          "idle_mb": 172
         },
         {
           "slug": "erpnext",
@@ -1062,6 +1304,9 @@ data:
             "db": "POSTGRES_DB",
             "user": "POSTGRES_USER",
             "password": "POSTGRES_PASSWORD"
+          },
+          "pairs_with": {
+            "firefly": "your investments count in Firefly III's net worth (docs/services/ghostfolio.md, Connecting to Firefly III)"
           }
         },
         {
@@ -1073,7 +1318,11 @@ data:
           "icon": "blue",
           "svg": "<rect x=\"2\" y=\"2\" width=\"14\" height=\"14\" rx=\"2\" stroke=\"#185FA5\" stroke-width=\"1.4\"/> <path d=\"M5 6 L13 6 M5 9 L10 9 M5 12 L8 12\" stroke=\"#185FA5\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>",
           "desc": "Open-source project management. Gantt charts, Kanban, sprints, wikis and time tracking.",
-          "replaces": "Jira / Asana"
+          "replaces": "Jira / Asana",
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 1987
         },
         {
           "slug": "mattermost",
@@ -1093,7 +1342,10 @@ data:
           },
           "per_user_memory": {
             "mattermost": "64M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "rocketchat",
@@ -1108,7 +1360,10 @@ data:
           "per_user_memory": {
             "rocketchat": "32M",
             "mongodb": "16M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "zulip",
@@ -1123,7 +1378,10 @@ data:
           "per_user_memory": {
             "zulip": "56M",
             "zulip-db": "8M"
-          }
+          },
+          "uses": [
+            "mailpit"
+          ]
         },
         {
           "slug": "mail-archiver",
@@ -1140,7 +1398,8 @@ data:
             "db": "POSTGRES_DB",
             "user": "POSTGRES_USER",
             "password": "POSTGRES_PASSWORD"
-          }
+          },
+          "idle_mb": 134
         },
         {
           "slug": "bichon",
@@ -1151,7 +1410,8 @@ data:
           "icon": "teal",
           "svg": "<path d=\"M2.5 4.5 h13 a1 1 0 0 1 1 1 v7 a1 1 0 0 1 -1 1 h-13 a1 1 0 0 1 -1 -1 v-7 a1 1 0 0 1 1 -1 Z\" stroke=\"#0F6E56\" stroke-width=\"1.4\" stroke-linejoin=\"round\"/> <circle cx=\"8\" cy=\"9\" r=\"2.2\" stroke=\"#0F6E56\" stroke-width=\"1.3\"/> <path d=\"M9.6 10.6 L11.8 12.8\" stroke=\"#0F6E56\" stroke-width=\"1.3\" stroke-linecap=\"round\"/>",
           "desc": "Lightweight email archiver with fast full-text search, tags, threads, and attachment browsing. Single container, no database - pulls from any IMAP account (OAuth2 included).",
-          "replaces": "MailStore Home"
+          "replaces": "MailStore Home",
+          "idle_mb": 22
         },
         {
           "slug": "orangehrm",
@@ -1179,7 +1439,11 @@ data:
           "icon": "teal",
           "svg": "<path d=\"M9 14 L3 6 L5.5 6 L9 12 L12.5 6 L15 6 Z\" stroke=\"#0F6E56\" stroke-width=\"1.4\" stroke-linejoin=\"round\" fill=\"none\"/> <path d=\"M3 6 L2 9 L9 14 L16 9 L15 6\" stroke=\"#0F6E56\" stroke-width=\"1.4\" stroke-linejoin=\"round\" fill=\"none\"/>",
           "desc": "Full DevOps platform. Self-hosted Git with CI/CD pipelines, container registry, and issue tracking.",
-          "replaces": "GitHub / GitLab.com"
+          "replaces": "GitHub / GitLab.com",
+          "uses": [
+            "mailpit"
+          ],
+          "idle_mb": 4321
         },
         {
           "slug": "shared-postgres",
@@ -2245,7 +2509,7 @@ data:
             # the browser pop its native login dialog on landing-page load, same
             # bug as the Supabase health route (see that block's comment above).
             set $upstream http://firefoxUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/firefox/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2253,7 +2517,7 @@ data:
 
         location /health/chromium {
             set $upstream http://chromiumUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/chromium/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2261,7 +2525,7 @@ data:
 
         location /health/brave {
             set $upstream http://braveUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/brave/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2269,7 +2533,7 @@ data:
 
         location /health/mullvad-browser {
             set $upstream http://mullvad-browserUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/mullvad-browser/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2277,7 +2541,7 @@ data:
 
         location /health/librewolf {
             set $upstream http://librewolfUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/librewolf/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2285,7 +2549,7 @@ data:
 
         location /health/zen {
             set $upstream http://zenUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/zen/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2293,7 +2557,7 @@ data:
 
         location /health/helium {
             set $upstream http://heliumUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/helium/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2301,7 +2565,7 @@ data:
 
         location /health/chrome {
             set $upstream http://chromeUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/chrome/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2309,7 +2573,7 @@ data:
 
         location /health/edge {
             set $upstream http://edgeUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/edge/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;
@@ -2317,7 +2581,7 @@ data:
 
         location /health/vivaldi {
             set $upstream http://vivaldiUPSTREAM_SUFFIX_PLACEHOLDER:3000;
-            proxy_pass $upstream/;
+            proxy_pass $upstream/vivaldi/;
             proxy_hide_header WWW-Authenticate;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;

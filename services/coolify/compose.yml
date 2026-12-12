@@ -1,6 +1,6 @@
 services:
   coolify-db:
-    image: postgres:18.6-alpine
+    image: postgres:18.7-alpine
     container_name: coolify-db
     restart: unless-stopped
     env_file: .env
@@ -26,7 +26,7 @@ services:
   coolify-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: coolify-redis
     deploy:
       resources:
@@ -88,7 +88,7 @@ services:
   # behind by a wipe/--fresh restart) would fail silently, same latent shape
   # as rocketchat's uploads/.
   coolify-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: coolify-permissions
     deploy:
       resources:

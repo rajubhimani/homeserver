@@ -36,6 +36,22 @@ Open `https://penpot.<domain>/` (or `http://<host>:8131` in dev) and create the 
 
 Two services from the official upstream compose are deliberately **not** included: `penpot-mcp` (Model Context Protocol server for AI tool integration — opt-in, not needed for normal use) and `penpot-mailcatch` (a dev-only SMTP-catching tool for testing emails without a real mail server — replaced here by real `PENPOT_SMTP_*` settings in `.env`).
 
+### Admin Console is off (2.20+)
+
+Penpot 2.20 turns the **Admin Console** on by default (`:admin-console` in `common/flags.cljc`). The backend and the
+frontend's nginx then refuse to start unless a `penpot-admin-console` container exists. The live test on 2026-12-11
+found this: the backend crash-looped on `admin-console consumer not configured, missing :admin-console-uri`, and the
+frontend on `host not found in upstream "penpot-admin-console"`.
+
+That console is the back office of **Penpot Enterprise**, the paid plan
+([enterprise-plan docs](https://github.com/penpot/penpot/blob/2.20.0/docs/user-guide/account-teams/enterprise-plan.njk)).
+It ships as a closed-source image with database access, so this stack doesn't run it. Instead `PENPOT_FLAGS` includes
+`disable-admin-console`, the switch both sides honour: the frontend's `nginx-entrypoint.sh` drops the route, and the
+backend's consumer skips on the flag. The frontend now receives `PENPOT_FLAGS` too, as in upstream's compose.
+
+The new **MCP** server (`penpot-mcp`) is opt-in: the frontend only routes to it with `enable-mcp`, so it isn't added
+either.
+
 ## Using it day to day
 
 No confirmed official mobile app as of this check (a mobile app has been a long-standing community feature request, not something shipped) — `https://penpot.${DOMAIN}` in a browser is the primary way in on any platform. A community plugin, **Mockup Mirror**, pairs with a companion Android app to preview a design live on a physical device during design work, if that specific workflow is wanted.
@@ -47,6 +63,7 @@ No confirmed official mobile app as of this check (a mobile app has been a long-
 
 ## Notes
 
+- **2.20.0 (2026-12-10, from 2.19.5):** `PENPOT_FILE_DATA_BACKEND` is `db` now; `legacy-db` became read-only in 2.20 (Penpot reads it as `db` and logs a warning). An existing `.env` with `legacy-db` keeps working, but change it to `db`. The upgrade's boot migrations (file_change partitioning, a new storage pointer column) are one-way: `make update s=penpot` snapshots first, and that snapshot is the only way back.
 - `PENPOT_SECRET_KEY` derives every other internal key — losing or changing it invalidates every active session and pending invitation. **Both `penpot-backend` and `penpot-exporter` need it set**, not just the backend — the exporter crash-loops with a `missing-key :secret-key` schema error otherwise (confirmed while verifying this setup).
 - SMTP (`PENPOT_SMTP_*`) is required for invitations/notifications to actually send, but setting the host/port/credentials alone does nothing — Penpot only turns SMTP on via the `enable-smtp` flag in `PENPOT_FLAGS`, not a separate on/off env var. (An earlier version of this file had an inert `PENPOT_SMTP_ENABLED` var that Penpot never reads — caught and removed while backfilling this doc.)
 - **Frontend healthcheck uses bash, not wget:** `penpotapp/frontend` 2.18 (Debian trixie base) ships no `wget`/`curl`/`nc`, so the old `wget` check could never pass, and `up` timed out with the frontend "unhealthy" while serving pages fine. It now opens `/dev/tcp/127.0.0.1/8080`, sends `GET /` and requires `200` (fixed 2026-10-01).

@@ -1,6 +1,6 @@
 services:
   authentik-db:
-    image: postgres:18.6
+    image: postgres:18.7
     container_name: authentik-db
     restart: unless-stopped
     env_file: .env
@@ -29,7 +29,7 @@ services:
 
   # Same pattern as firefly-permissions/mattermost-permissions/etc. --
   # authentik's server/worker images run as a hardcoded uid 1000 (confirmed
-  # via `docker inspect ghcr.io/goauthentik/server:2026.8.7 --format
+  # via `docker inspect ghcr.io/goauthentik/server:2026.11.0 --format
   # '{{.Config.User}}'` -> "1000") with no root fallback, so neither can
   # self-heal media/templates/certs if recreated root-owned. Currently safe
   # only because these three directories already carry a permissive 777
@@ -38,7 +38,7 @@ services:
   # (not just a contents wipe, which preserves the existing 777 dir itself)
   # can't silently break authentication for the whole stack.
   authentik-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: authentik-permissions
     deploy:
       resources:
@@ -51,7 +51,7 @@ services:
     command: sh -c "mkdir -p /authentik-data/media /authentik-data/templates /authentik-data/certs && chown -R 1000:1000 /authentik-data/media /authentik-data/templates /authentik-data/certs"
 
   authentik-server:
-    image: ghcr.io/goauthentik/server:2026.8.7
+    image: ghcr.io/goauthentik/server:2026.11.0
     container_name: authentik-server
     restart: unless-stopped
     command: server
@@ -64,6 +64,8 @@ services:
       AUTHENTIK_POSTGRESQL__NAME: ${POSTGRES_DB}
       AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+      # Required since 2026.11: authentik won't start without a base URL (the address nginx-plain serves it on).
+      AUTHENTIK_WEB__BASE_URL: https://authentik.${DOMAIN}
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
     deploy:
       resources:
@@ -83,7 +85,7 @@ services:
       - homeserver
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2026.8.7
+    image: ghcr.io/goauthentik/server:2026.11.0
     container_name: authentik-worker
     restart: unless-stopped
     command: worker
@@ -95,6 +97,8 @@ services:
       AUTHENTIK_POSTGRESQL__NAME: ${POSTGRES_DB}
       AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+      # Required since 2026.11: authentik won't start without a base URL (the address nginx-plain serves it on).
+      AUTHENTIK_WEB__BASE_URL: https://authentik.${DOMAIN}
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
     deploy:
       resources:

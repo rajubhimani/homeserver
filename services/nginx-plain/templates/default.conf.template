@@ -10,6 +10,15 @@ map $http_upgrade $connection_upgrade {
     ''      close;
 }
 
+# First-run guard: a new app's hostname answers "setup in progress" until its admin account exists, so nobody else
+# can make that account first through the tunnel. homeserver.py writes held/*.map ("portainer.<domain> 1;") into
+# DATA_ROOT/held while an app with "first_run" in services.json has no admin yet, removes it once the app's own
+# check passes, and reloads nginx. No file = nothing held (the wildcard include matches nothing).
+map $host $first_run_held {
+    default 0;
+    include /etc/nginx/held/*.map;
+}
+
 # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
 # this layer is always cloudflared's own container IP (confirmed live) —
 # CF-Connecting-IP is the header Cloudflare's edge always sets accurately to
@@ -139,6 +148,9 @@ server {
     listen 80;
     access_log /var/log/nginx/access.log cf_combined;
     server_name portainer.${DOMAIN};
+    if ($first_run_held) {
+        return 503 "Setup in progress: finish it on the server itself (see 'homeserver.py status').\n";
+    }
     location / {
         set $upstream http://portainer:9000;
         proxy_pass $upstream;
@@ -1749,6 +1761,9 @@ server {
     listen 80;
     access_log /var/log/nginx/access.log cf_combined;
     server_name beszel.${DOMAIN};
+    if ($first_run_held) {
+        return 503 "Setup in progress: finish it on the server itself (see 'homeserver.py status').\n";
+    }
     location / {
         set $upstream http://beszel:8090;
         proxy_pass $upstream;

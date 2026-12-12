@@ -6,7 +6,7 @@ services:
   # "permission denied". Documented fix: chown before start. Found by the
   # 2026-10-02 fresh-install run; the folders had only ever been fixed by hand.
   observability-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: observability-permissions
     deploy:
       resources:
@@ -23,7 +23,7 @@ services:
       - homeserver
 
   prometheus:
-    image: prom/prometheus:v3.13.5
+    image: prom/prometheus:v3.13.7
     container_name: prometheus
     deploy:
       resources:
@@ -85,7 +85,7 @@ services:
   # config needed since FastAPI services here already log Loki-compatible
   # JSON to stdout (queryable in Grafana via `| json` in LogQL).
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.22.1
     container_name: alloy
     deploy:
       resources:
@@ -189,7 +189,7 @@ services:
       - homeserver
 
   grafana:
-    image: grafana/grafana:13.3.0
+    image: grafana/grafana:13.4.0
     # container_name is "observability", not "grafana", so homeserver.py's
     # wait_healthy()/get_running_services() (which match on the service
     # *directory* name, "observability") find this container — same trick

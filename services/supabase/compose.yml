@@ -306,7 +306,7 @@ services:
       resources:
         limits:
           memory: 1G
-    image: supabase/studio:2026.11.23-sha-4a73166
+    image: supabase/studio:2026.11.30-sha-2135b29
     restart: unless-stopped
     env_file: .env
     environment:

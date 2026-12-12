@@ -27,7 +27,7 @@ services:
       - homeserver
 
   uptime-kuma:
-    image: louislam/uptime-kuma:2.5.12
+    image: louislam/uptime-kuma:2.5.13
     container_name: uptime-kuma
     deploy:
       resources:

@@ -138,7 +138,7 @@ Everything that can differ between deployments lives in the service's `.env`, fo
 2. **Docker Compose only.** `DATA_ROOT` (volumes replace it on Kubernetes; see *DATA_ROOT* below), plus the few values Kubernetes replaces, e.g. landing's `UPSTREAM_SUFFIX` and `WG_EASY_HOST`, and Beszel's `HUB_URL`.
 3. **Kubernetes.** Comments only: what `kubernetes/generate.py` sets instead (from `kubernetes/overrides/<svc>.yaml` `env:`).
 
-**DATA_ROOT.** Leave it at the `.env.example` default (`../../service_data/data/<svc>`) or unset, and `homeserver.py` uses `<DATA_DIR>/data/<svc>/` (`DATA_DIR` from the root `.env`). Set it to anywhere else (absolute, `~/...`, or relative to `services/<svc>/`) and that path is used instead, by compose and by `backup`/`restore`/`reset`/the mount check alike (`data_root_for()` in `homeserver.py`). Either way `up` creates it as your user before Docker would create it root-owned. Snapshots go to `BACKUP_ROOT` from the **root** `.env` (`<BACKUP_ROOT>/<svc>/<timestamp>/`; absolute, `~/...`, or relative to the repo; required, no default); `archive` packs it as `backup/` when it lives outside `service_data/`.
+**DATA_ROOT.** Leave it at the `.env.example` default (`../../service_data/data/<svc>`) or unset, and `homeserver.py` uses `<DATA_DIR>/data/<svc>/` (`DATA_DIR` from the root `.env`). Set it to anywhere else (absolute, `~/...`, or relative to `services/<svc>/`) and that path is used instead, by compose and by `backup`/`restore`/`reset`/the mount check alike (`data_root_for()` in `homeserver.py`). Either way `up` creates it as your user before Docker would create it root-owned, together with every folder a compose file mounts below it (`${DATA_ROOT}/home:/home/coder`); a source with a file extension (`${DATA_ROOT}/cert.p12`) is a file you provide and is left alone (`mounted_subfolders()`). Images running as another fixed user still need their own `<svc>-permissions` chown step. Snapshots go to `BACKUP_ROOT` from the **root** `.env` (`<BACKUP_ROOT>/<svc>/<timestamp>/`; absolute, `~/...`, or relative to the repo; required, no default); `archive` packs it as `backup/` when it lives outside `service_data/`.
 
 **Permissions:** `.env` files hold passwords, so keep them mode 600 (`chmod 600 .env kubernetes/.env services/*/.env`); a test checks it.
 
@@ -162,6 +162,20 @@ Backing-service endpoints use the same variable names in every service, defaulti
 - Excluded on purpose: the backing containers themselves and their setup jobs (MinIO bucket init, MongoDB replica-set init), and Supabase, a tested upstream set whose managed equivalent is Supabase Cloud.
 - **Install-time-only settings:** a few apps copy the database host into their own config at first install, so changing `.env` alone doesn't move them. Nextcloud uses `config.php`'s `dbhost` (`occ config:system:set dbhost --value=…`). OrangeHRM's is set through its web installer. Each service doc's move section says so.
 
+### Setup facts (`services.json`, `setup.json`)
+
+So `setup`, `start` and `plan` ([18 — Guided setup](18-guided-setup.md)) handle a new app, give its `services.json` entry what applies:
+
+- `needs`: apps that must run first (its hostname sits behind Authentik: `["authentik"]`). Shared databases stay in `shared_db`.
+- `comes_with`: support that belongs to it and starts with it in every profile (Nextcloud: ClamAV, OnlyOffice, Whiteboard). With `unhook`: the command that switches off the app's side when that support is taken out.
+- `uses`: apps it talks to but can run without (`["mailpit"]` for email, `["ntfy"]` for alerts). The plan warns when they're missing.
+- `pairs_with`: apps it does more with, each with what the two do together and how to connect them: `{"ollama": "AI tags for saved pages (...)"}`. Only pairs the app's docs or upstream confirm; list the pair on both apps (`tests/test_stack.py` checks).
+- `after_start`: a script that connects the app to its support once it runs (Nextcloud: `services/nextcloud/configure-family-apps.py`). `start`/`add` run it with no terminal attached, so it must make no changes that need a yes, and be safe to run again.
+- `first_run`: when the first visitor becomes admin, the app's own local check: `{"port": 9000, "path": "/api/users/admin/check", "done_status": 204}`, or `"done_false": "<json key>"`. Only add it once the check is confirmed live.
+- `idle_mb`: measured idle memory (the same number as in its doc).
+
+Then put it in a goal in `setup.json` (see [18](18-guided-setup.md#adding-a-goal-or-an-app)). `tests/test_stack.py` fails until it is offered somewhere.
+
 ### Config rules (`# @check` lines)
 
 `.env.example` is the schema the start-up config check reads ([15 — Starting services](15-starting-services.md#what-happens-automatically-during-any-start)). There's no second copy in code. A `# @check` line in the comments directly above a key adds rules for that key:
@@ -182,7 +196,9 @@ APP_KEY=PLEASE_CHANGE_ME_32_CHARACTERS_X
 | `pattern=REGEX` | a full match (no spaces; write `\s`) |
 | `path-exists` | an existing file or folder (relative paths start at the service folder) |
 
-Rules apply to non-empty values; add `required` to forbid empty. Secrets get a placeholder value from the list above, so a copied `.env` can't start until it's filled in. A misspelled rule fails the check, and `tests/test_config_check.py` checks that every `@check` line in the repo parses and that each example value passes its own rules.
+A value only the user can give gets `# @ask <question>` (setup asks for it), or `# @ask later <where to make it>` when it exists only once the app runs; the settings writer leaves both empty instead of generating them ([18](18-guided-setup.md#settings-that-write-themselves)).
+
+Rules apply to non-empty values; add `required` to forbid empty. Secrets get a placeholder value from the list above, so a copied `.env` can't start until it's filled in. **Every placeholder needs a strength or format rule as well as `required`**, or `123` would pass: `min-len=32` for generated secrets (database passwords, app keys, JWT secrets), `min-len=16` for passwords a person types, and `len=`/`pattern=` where the app needs an exact form (Laravel `APP_KEY` `pattern=base64:[A-Za-z0-9+/]{43}=`, Supabase's JWTs, ntfy `tk_` tokens). Check that the generate command in the comment meets the rule. `tests/test_config_check.py` fails on a placeholder with only `required`. A misspelled rule fails the check, and `tests/test_config_check.py` checks that every `@check` line in the repo parses and that each example value passes its own rules.
 
 ### Managed-cloud parity (orchestrators and backing services)
 

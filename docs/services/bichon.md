@@ -26,7 +26,7 @@ Open `https://bichon.<domain>/` (or `http://<host>:8154` in dev).
 Bichon always creates a built-in `admin` user with the publicly documented default password `admin@bichon`, and has no env var to set it. So compose.yml runs a one-shot **`bichon-init`** container (`curlimages/curl`, script `services/bichon/init-admin.sh`) after Bichon is healthy, on every `up`:
 
 - `BICHON_ADMIN_PASSWORD` (from `.env`) already works → nothing to do.
-- The default `admin@bichon` works → logs in with it and switches the password to `BICHON_ADMIN_PASSWORD` via Bichon's own API (`POST /api/v1/users/<id>`), then checks the default no longer works.
+- The default `admin@bichon` works → switches the password to `BICHON_ADMIN_PASSWORD`, then checks the default no longer works. Since Bichon 2.4.5 the default password logs in without a session: it returns `must_change_password` and a one-time `change_ticket`, which the script sends with the new password to `POST /api/auth/password/change` (found and fixed by the 2026-12-10 live test: on 2.4.8 the old path left admin on the public default). Older versions still go through `POST /api/v1/users/<id>` with a session token.
 - Neither works → the password was changed in the UI (Settings → Profile); it prints a warning and leaves it alone. Update `.env` to match if you want `.env` to stay the source of truth.
 
 It refuses to run with the password left as the default, or containing `"` / `\`. Check what it did with `docker logs bichon-init`. All paths were tested on 2026-09-26 against a throwaway Bichon 2.0.3.

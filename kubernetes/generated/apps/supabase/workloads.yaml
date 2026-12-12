@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -328,7 +328,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-studio
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -459,7 +459,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-envoy
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -661,7 +661,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -751,7 +751,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -882,7 +882,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -1001,7 +1001,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -1095,7 +1095,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-supabase-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -1230,7 +1230,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: supabase-studio
-        image: supabase/studio:2026.11.23-sha-4a73166
+        image: supabase/studio:2026.11.30-sha-2135b29
         envFrom:
         - configMapRef:
             name: homeserver-root

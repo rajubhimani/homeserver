@@ -39,6 +39,20 @@ services:
     # needed for the S.M.A.R.T. panel — see docs/services/beszel.md
     image: henrygd/beszel-agent:0.21.2-alpine
     container_name: beszel-agent
+    # Local choice (no upstream equivalent): upstream's same-host compose (beszel-docs
+    # en/guide/parts/hub-docker-instructions.md) starts the agent with placeholder KEY/TOKEN and has you fill them
+    # in from the hub's "Add System" dialog, then restart; until then its agent exits and restarts forever. Here
+    # it waits quietly until BESZEL_AGENT_KEY is set, then runs the image's own /agent unchanged.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$KEY" ]; then
+          echo "beszel-agent: waiting for BESZEL_AGENT_KEY in services/beszel/.env (from the hub: Add System)"
+          trap 'exit 0' TERM INT
+          while :; do sleep 3600 & wait $$!; done
+        fi
+        exec /agent
     deploy:
       resources:
         limits:
@@ -86,7 +100,7 @@ services:
       # stats — blank reports every container
       EXCLUDE_CONTAINERS: ""
     healthcheck:
-      test: ["CMD", "/agent", "health"]
+      test: ["CMD-SHELL", "[ -z \"$$KEY\" ] || /agent health"]
       interval: 60s
       timeout: 5s
       retries: 5

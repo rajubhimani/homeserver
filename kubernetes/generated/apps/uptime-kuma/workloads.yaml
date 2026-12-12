@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-uptime-kuma-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -39,7 +39,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: uptime-kuma
-        image: louislam/uptime-kuma:2.5.12
+        image: louislam/uptime-kuma:2.5.13
         envFrom:
         - configMapRef:
             name: homeserver-root

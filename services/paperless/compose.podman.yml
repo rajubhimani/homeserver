@@ -2,8 +2,16 @@ services:
   paperless-redis:
     security_opt:
       - label=disable
+  paperless-gotenberg:
+    security_opt:
+      - label=disable
+  paperless-tika:
+    security_opt:
+      - label=disable
   paperless:
     security_opt:
       - label=disable
     depends_on:
       - paperless-redis
+      - paperless-gotenberg
+      - paperless-tika

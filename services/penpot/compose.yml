@@ -3,7 +3,7 @@
 # see docs/services/shared-postgres.md.
 services:
   penpot-redis:
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: penpot-redis
     deploy:
       resources:
@@ -27,7 +27,7 @@ services:
   # restart). penpot-frontend already depends_on penpot-backend, so gating
   # only the backend on this is enough to order it before both.
   penpot-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: penpot-permissions
     deploy:
       resources:
@@ -40,7 +40,7 @@ services:
     command: sh -c "mkdir -p /penpot-assets && chown -R 1001:1001 /penpot-assets"
 
   penpot-backend:
-    image: penpotapp/backend:2.19.5
+    image: penpotapp/backend:2.20.0
     container_name: penpot-backend
     deploy:
       resources:
@@ -80,7 +80,7 @@ services:
       - homeserver
 
   penpot-exporter:
-    image: penpotapp/exporter:2.19.5
+    image: penpotapp/exporter:2.20.0
     container_name: penpot-exporter
     deploy:
       resources:
@@ -99,7 +99,7 @@ services:
       - homeserver
 
   penpot-frontend:
-    image: penpotapp/frontend:2.19.5
+    image: penpotapp/frontend:2.20.0
     container_name: penpot-frontend
     deploy:
       resources:
@@ -108,6 +108,9 @@ services:
     restart: unless-stopped
     environment:
       PENPOT_PUBLIC_URI: https://penpot.${DOMAIN}
+      # The frontend's nginx-entrypoint.sh reads the flags too (upstream passes them to every Penpot container):
+      # without "disable-admin-console" it routes /admin-console to a penpot-admin-console host and nginx won't start.
+      PENPOT_FLAGS: ${PENPOT_FLAGS}
     volumes:
       - ${DATA_ROOT}/assets:/opt/data/assets
     healthcheck:

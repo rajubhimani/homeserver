@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-appflowy-cloud
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -39,7 +39,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: appflowy-admin
-        image: appflowyinc/admin_frontend:0.21.0
+        image: appflowyinc/admin_frontend:0.22.2
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -90,7 +90,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-appflowy-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -112,7 +112,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
       - name: wait-appflowy-redis
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -121,7 +121,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: appflowy-cloud
-        image: appflowyinc/appflowy_cloud:0.22.2
+        image: appflowyinc/appflowy_cloud:0.22.8
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -301,7 +301,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-appflowy-db
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -310,7 +310,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: appflowy-gotrue
-        image: appflowyinc/gotrue:0.22.2
+        image: appflowyinc/gotrue:0.22.7
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -320,7 +320,7 @@ spec:
         - name: API_EXTERNAL_URL
           value: https://appflowy.$(DOMAIN)/gotrue
         - name: GOTRUE_DB_DATABASE_URL
-          value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)?options=-c%20search_path%3Dauth%2Cpublic
+          value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(POSTGRES_DB)?search_path=auth
         - name: GOTRUE_DB_DRIVER
           value: postgres
         - name: GOTRUE_DISABLE_SIGNUP
@@ -500,7 +500,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-appflowy-cloud
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -509,7 +509,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: appflowy-nginx
-        image: nginx:1.31.9-alpine
+        image: nginx:1.31.11-alpine
         envFrom:
         - configMapRef:
             name: homeserver-root
@@ -593,7 +593,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: appflowy-redis
-        image: valkey/valkey:9.1.4-alpine
+        image: valkey/valkey:9.2.2-alpine
         args:
         - valkey-server
         - --save
@@ -668,7 +668,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-appflowy-cloud
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -677,7 +677,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: appflowy-web
-        image: appflowyinc/appflowy_web:0.21.0
+        image: appflowyinc/appflowy_web:0.22.5
         envFrom:
         - configMapRef:
             name: homeserver-root

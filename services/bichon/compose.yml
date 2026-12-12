@@ -1,6 +1,6 @@
 services:
   bichon:
-    image: rustmailer/bichon:2.4.4
+    image: rustmailer/bichon:2.4.8
     container_name: bichon
     deploy:
       resources:
@@ -29,7 +29,7 @@ services:
   # (Bichon itself always creates it as the public default 'admin@bichon').
   # Idempotent — see init-admin.sh. Exits after running; not a service.
   bichon-init:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: bichon-init
     deploy:
       resources:

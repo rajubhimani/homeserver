@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: syncthing-permissions
-        image: alpine:3.24
+        image: alpine:3.25
         args:
         - chown
         - -R
@@ -48,7 +48,7 @@ spec:
           mountPath: /config
       containers:
       - name: syncthing
-        image: lscr.io/linuxserver/syncthing:2.1.5
+        image: lscr.io/linuxserver/syncthing:2.2.0
         envFrom:
         - configMapRef:
             name: homeserver-root

@@ -1,6 +1,6 @@
 services:
   firefly-db:
-    image: postgres:18.6-alpine
+    image: postgres:18.7-alpine
     container_name: firefly-db
     restart: unless-stopped
     env_file: .env
@@ -27,7 +27,7 @@ services:
       - homeserver
 
   firefly-permissions:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: firefly-permissions
     deploy:
       resources:
@@ -60,7 +60,7 @@ services:
       chown -R 33:33 /var/www/html/storage"
 
   firefly:
-    image: fireflyiii/core:version-6.7.14
+    image: fireflyiii/core:version-6.7.15
     container_name: firefly
     deploy:
       resources:
@@ -110,7 +110,7 @@ services:
       - homeserver
 
   firefly-importer:
-    image: fireflyiii/data-importer:version-2.3.7
+    image: fireflyiii/data-importer:version-2.3.10
     container_name: firefly-importer
     deploy:
       resources:
@@ -135,7 +135,7 @@ services:
       - homeserver
 
   firefly-cron:
-    image: alpine:3.24.4
+    image: alpine:3.25.0
     container_name: firefly-cron
     deploy:
       resources:

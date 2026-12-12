@@ -16,6 +16,9 @@ services:
       - ${DATA_ROOT}/data:/var/www/onlyoffice/Data
       - ${DATA_ROOT}/log:/var/log/onlyoffice
       - ${DATA_ROOT}/lib:/var/lib/onlyoffice
+      # The image's fourth VOLUME: custom fonts, mapped as in ONLYOFFICE's Docker install guide
+      # (-v .../fonts:/usr/share/fonts/truetype/custom). Unmapped, each run left an anonymous volume.
+      - ${DATA_ROOT}/fonts:/usr/share/fonts/truetype/custom
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost/healthcheck | grep -q true || exit 1"]
       interval: 30s

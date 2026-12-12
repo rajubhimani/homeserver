@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       initContainers:
       - name: wait-karakeep-meilisearch
-        image: alpine:3.24.4
+        image: alpine:3.25.0
         command:
         - sh
         - -c
@@ -39,7 +39,7 @@ spec:
           allowPrivilegeEscalation: false
       containers:
       - name: karakeep
-        image: ghcr.io/karakeep-app/karakeep:0.35.0
+        image: ghcr.io/karakeep-app/karakeep:0.36.0
         envFrom:
         - configMapRef:
             name: homeserver-root

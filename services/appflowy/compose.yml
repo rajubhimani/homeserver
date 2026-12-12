@@ -25,7 +25,7 @@ services:
   appflowy-redis:
     # Valkey (the engine AWS ElastiCache and GCP Memorystore run), Redis-protocol drop-in;
     # see docs/10-new-services.md "Managed-cloud parity".
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.2.2-alpine
     container_name: appflowy-redis
     deploy:
       resources:
@@ -91,7 +91,7 @@ services:
       - homeserver
 
   appflowy-gotrue:
-    image: appflowyinc/gotrue:0.22.2
+    image: appflowyinc/gotrue:0.22.7
     container_name: appflowy-gotrue
     deploy:
       resources:
@@ -106,7 +106,10 @@ services:
       # search_path is scoped to this connection string only (not the DB role) so it
       # doesn't affect AppFlowy Cloud's migrations, which assume unqualified names
       # resolve to public — see appflowy-cloud's APPFLOWY_DATABASE_URL below.
-      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?options=-c%20search_path%3Dauth%2Cpublic
+      # "?search_path=auth" is upstream's form (AppFlowy-Cloud deploy.env GOTRUE_DATABASE_URL). The libpq-style
+      # "?options=-c search_path=..." used before is refused by this image's pgx v5 driver: gotrue exited before
+      # creating the auth schema, and appflowy-cloud's migrations then failed on 'schema "auth" does not exist'.
+      GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?search_path=auth
       GOTRUE_SITE_URL: https://appflowy.${DOMAIN}
       GOTRUE_URI_ALLOW_LIST: "https://appflowy.${DOMAIN}/**,appflowy-flutter://**"
       GOTRUE_DISABLE_SIGNUP: "false"
@@ -132,7 +135,7 @@ services:
       - homeserver
 
   appflowy-cloud:
-    image: appflowyinc/appflowy_cloud:0.22.2
+    image: appflowyinc/appflowy_cloud:0.22.8
     container_name: appflowy-cloud
     deploy:
       resources:
@@ -176,7 +179,7 @@ services:
       - homeserver
 
   appflowy-web:
-    image: appflowyinc/appflowy_web:0.21.0
+    image: appflowyinc/appflowy_web:0.22.5
     container_name: appflowy-web
     deploy:
       resources:
@@ -196,7 +199,7 @@ services:
       - homeserver
 
   appflowy-admin:
-    image: appflowyinc/admin_frontend:0.21.0
+    image: appflowyinc/admin_frontend:0.22.2
     container_name: appflowy-admin
     deploy:
       resources:
@@ -216,7 +219,7 @@ services:
       - homeserver
 
   appflowy-nginx:
-    image: nginx:1.31.9-alpine
+    image: nginx:1.31.11-alpine
     container_name: appflowy-nginx
     deploy:
       resources:

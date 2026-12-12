@@ -37,6 +37,12 @@ services:
       KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS}
     volumes:
       - kafka-data:/var/lib/kafka/data
+      # The image declares these two as VOLUME too (docker/jvm/Dockerfile), so without a mount each start made a
+      # nameless volume. They stay empty here: /etc/kafka/secrets holds SSL files and /mnt/shared/config holds
+      # property files for Kafka's "file input" config (docker/examples/README.md); this stack uses neither,
+      # configuring Kafka through environment variables without SSL. Named so no anonymous volume is created.
+      - kafka-secrets:/etc/kafka/secrets
+      - kafka-file-config:/mnt/shared/config
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 >/dev/null 2>&1"]
       interval: 30s
@@ -48,6 +54,8 @@ services:
 
 volumes:
   kafka-data:
+  kafka-secrets:
+  kafka-file-config:
 
 networks:
   homeserver:

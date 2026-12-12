@@ -5,7 +5,7 @@
 ---
 
 **Purpose:** Open-source HR management — employee records, leave, time tracking, recruitment.
-**Port:** `8125` (host) → `80` (container) | **Data:** ⚠ none persisted yet, see below | **Requires:** MariaDB
+**Port:** `8125` (host) → `80` (container) | **Data:** named volume `orangehrm-webroot` (app files + installer config); records in the shared database | **Requires:** MariaDB
 
 **Database:** on the shared MariaDB server ([shared-mariadb](shared-mariadb.md)), not its own container — since 2026-10-01. `homeserver.py` starts `shared-mariadb` before this service and creates its database and login from `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` in `services/orangehrm/.env` (the `shared_db` entry in `services.json`); snapshots include a dump of just this service's database.
 
@@ -19,11 +19,54 @@ Two official-ish Docker paths exist for OrangeHRM, and neither is in great shape
 
 This `compose.yml` uses standard container-name networking (`shared-mariadb` on the shared `homeserver` network) instead of the wiki's manual IP-lookup approach, which should work the same way every other multi-container service here does — but **the DB connection step still has to be completed through OrangeHRM's own web installer on first visit**, pointing it at host `shared-mariadb`, port `3306`, and the `MYSQL_DATABASE`/`MYSQL_USER`/`MYSQL_PASSWORD` values from `.env` (homeserver.py has already created that database and user on the shared server; choose the installer's "existing empty database" option). This is not fully pre-wired like every other service in this stack.
 
-### No persistent data volume — needs follow-up before real use
+### Storage: OrangeHRM's own layout (fixed 2026-12-11)
 
-Verified by inspecting a running container: the app root is `/var/www/html` (not `/var/www/html/orangehrm` — an earlier guess in this doc was wrong and has been corrected). Config/upload paths that would need persisting (`src/config`, `web/images`, etc.) aren't populated until the web installer actually runs, and blind-mounting a host directory over any of those paths risks **silently overlaying and losing the baked-in app files that ship inside the image** (bind mounts replace, they don't merge). Rather than guess again, `compose.yml` currently mounts nothing for the app container — **all app state lives only inside the container and is lost if it's recreated.**
+`compose.yml` mounts the named volume `orangehrm-webroot` on the whole webroot, `/var/www/html`. This is OrangeHRM's
+own layout, from its official cloud package
+([`aws/compose.yml`](https://github.com/orangehrm/orangehrm-os-cloud-packages/blob/main/aws/compose.yml)).
+`/var/www/html` is also the folder the image declares as a `VOLUME`, so Docker never creates a nameless volume.
 
-To fix this properly: run the web installer once, then inspect the container (`docker exec -it orangehrm find /var/www/html -newer /var/www/html/index.php -maxdepth 3`) to see exactly which paths the installer wrote to, and add bind mounts for those specific subdirectories only — never the app root.
+The web installer writes `lib/confs/Conf.php` there, holding the database settings. If you turn on data encryption,
+it also writes `lib/confs/cryptokeys/key.ohrm`. Attachments are stored in MariaDB.
+
+Until 2026-12-11 nothing was mounted. Every `down`/`up` then sent OrangeHRM back to the installer although its
+tables were still in the database, and each recreation left an ~86 MB nameless volume behind. A live test confirmed
+the fix: install, then `down`/`up`, and the login page and admin login still work.
+
+### Upgrading
+
+The webroot volume holds the old version's code, so a new image only takes effect once the volume is replaced. These
+steps follow OrangeHRM's own upgrade script
+([`aws/scripts/update`](https://github.com/orangehrm/orangehrm-os-cloud-packages/blob/main/aws/scripts/update)):
+
+1. `uv run homeserver.py prod backup orangehrm`
+2. If data encryption is on, save the key:
+   `docker cp orangehrm:/var/www/html/lib/confs/cryptokeys/key.ohrm ./key.ohrm`
+3. `uv run homeserver.py prod down orangehrm --no-backup` (step 1 just made one), then
+   `docker volume rm orangehrm_orangehrm-webroot`
+4. Change the image tag in `compose.yml`, then `uv run homeserver.py prod up orangehrm --fresh`. **`--fresh` is
+   required:** without it, `up` sees the webroot volume missing and restores it from step 1's snapshot, which puts
+   the old version's code back (the upgrader then says "This system already installed"). `--fresh` only skips those
+   restores; the database still exists, so it is untouched.
+5. If you saved a key, put it back:
+   `docker cp ./key.ohrm orangehrm:/var/www/html/lib/confs/cryptokeys/key.ohrm`, then
+   `docker exec orangehrm chown www-data:www-data /var/www/html/lib/confs/cryptokeys/key.ohrm`
+6. Run OrangeHRM's own upgrader, which rewrites `Conf.php` and migrates the database. Load the values from `.env`
+   first, so the password isn't typed on the command line:
+   ```bash
+   set -a; . services/orangehrm/.env; set +a
+   docker exec orangehrm php installer/console upgrade:run --dbHost shared-mariadb --dbPort 3306 \
+     --dbName "$MYSQL_DATABASE" --dbUser "$MYSQL_USER" --dbUserPassword "$MYSQL_PASSWORD"
+   ```
+
+### Application URL (5.9.1+)
+
+Since 5.9.1, OrangeHRM sends password-reset emails only after its Application URL is set. The installer and the
+upgrader ask for it. If it was skipped, set it once:
+
+```bash
+docker exec orangehrm php bin/console orangehrm:set-base-url https://orangehrm.<your domain>
+```
 
 ## Setup
 
@@ -66,7 +109,7 @@ Only relevant if the database doesn't already exist yet — e.g. you're pointing
 
 ## Connecting the Android app
 
-Official **OrangeHRM Open Source** app ([Google Play](https://play.google.com/store/apps/details?id=com.orangehrm.opensource)) — needs Web Version `5.4+`; this stack pins `5.9` (`orangehrm/orangehrm:5.9`), so it clears that. On first launch, enter the instance URL `https://orangehrm.${DOMAIN}` and log in with an employee account. Requires a valid SSL certificate on the URL (Cloudflare Tunnel already provides this) — covers leave requests, attendance, and performance from the app.
+Official **OrangeHRM Open Source** app ([Google Play](https://play.google.com/store/apps/details?id=com.orangehrm.opensource)) — needs Web Version `5.4+`; this stack pins `5.9.1` (`orangehrm/orangehrm:5.9.1`), so it clears that. On first launch, enter the instance URL `https://orangehrm.${DOMAIN}` and log in with an employee account. Requires a valid SSL certificate on the URL (Cloudflare Tunnel already provides this) — covers leave requests, attendance, and performance from the app.
 
 ## Registration
 
