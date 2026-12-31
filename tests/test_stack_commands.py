@@ -84,6 +84,22 @@ def test_setup_questions(home, tmp_path, monkeypatch, capsys):
     assert "(Nextcloud)  · instead of Google Drive" in shown
 
 
+def test_setup_starts_private_by_default(home, tmp_path, monkeypatch):
+    """Enter on every question but the folders: this machine only, and it never asks for a domain."""
+    def fake_input(prompt: str = "") -> str:
+        assert "Your domain" not in prompt
+        for key, folder in (("DATA_DIR", "d"), ("MEDIA_DIR", "m"), ("BACKUP_ROOT", "b")):
+            if key in prompt:
+                return str(tmp_path / folder)
+        return "y" if "Create it?" in prompt else ""
+
+    monkeypatch.setattr(builtins, "input", fake_input)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    stack, root_set = hs.ask_setup(None, hs.load_catalog())
+    assert stack.reach == [st.Reach.HOME]
+    assert (root_set["ACCESS"], root_set["WG_TUNNEL"]) == ("local", "off") and "DOMAIN" not in root_set
+
+
 def test_setup_answers_need_the_root_paths(home, cli, tmp_path):
     answers = tmp_path / "answers.toml"
     answers.write_text(st.dump_stack(st.Stack(goals=["notes"])), encoding="utf-8")
@@ -97,7 +113,9 @@ def test_stack_commands_need_setup(home, cli):
     assert cli("plan", "family") == 0
 
 
-def test_start_stop_add_remove(home, cli, fake):
+def test_start_stop_add_remove(home, cli, fake, monkeypatch):
+    # a server reached through the domain, whatever ACCESS this machine's own .env has
+    monkeypatch.setattr(hs, "SERVICES_MIN", ["cloudflared", "acme", "nginx-plain", "landing"])
     save(st.Stack(reach=[st.Reach.DOMAIN], goals=["files", "notes"], choices={"files": ["cloud"]}))
     assert cli("start") == 0
     for svc in ("cloudflared", "nginx-plain", "nextcloud", "clamav", "onlyoffice", "whiteboard", "silverbullet",
@@ -117,7 +135,7 @@ def test_start_stop_add_remove(home, cli, fake):
     assert cli("remove", "clamav", "--no-backup", "-y") == 0
     assert "clamav" not in fake.running and st.load_stack(hs.STACK_FILE).remove == ["clamav"]
 
-    assert cli("remove", "beszel") == 1  # the base stays
+    assert cli("remove", "landing") == 1  # the base stays
     assert cli("remove", "jellyfin", "--no-backup") == 0
     assert "jellyfin" not in fake.running and st.load_stack(hs.STACK_FILE).add == []
 

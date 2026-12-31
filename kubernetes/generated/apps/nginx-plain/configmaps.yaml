@@ -31,6 +31,23 @@ data:
         include /etc/nginx/held/*.map;
     }
 
+    # Shortcuts: the bare domain's /immich redirects to Immich's own address. homeserver.py writes the map from
+    # services.json; with ACCESS=local its default sends every other path to the landing page. No file = no shortcuts.
+    map $uri $shortcut_url {
+        include /etc/nginx/shortcuts/*.map;
+    }
+
+    # The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+    map $host $visitor_scheme {
+        default https;
+    }
+
+    # The address the visitor used, for the Host header. Public addresses have no port; a local
+    # server on a port other than 80 needs it, or an app's redirects lose it.
+    map $host $visitor_host {
+        default "$host";
+    }
+
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
     # this layer is always cloudflared's own container IP (confirmed live) —
     # CF-Connecting-IP is the header Cloudflare's edge always sets accurately to
@@ -157,10 +174,10 @@ data:
             # full /firefox/... path forwarded unchanged, not stripped, so their
             # own generated asset/API/WebSocket URLs line up with what they receive.
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -170,10 +187,10 @@ data:
         location /chromium/ {
             set $upstream http://chromium.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -183,10 +200,10 @@ data:
         location /brave/ {
             set $upstream http://brave.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -196,10 +213,10 @@ data:
         location /mullvad-browser/ {
             set $upstream http://mullvad-browser.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -209,10 +226,10 @@ data:
         location /librewolf/ {
             set $upstream http://librewolf.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -222,10 +239,10 @@ data:
         location /zen/ {
             set $upstream http://zen.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -235,10 +252,10 @@ data:
         location /helium/ {
             set $upstream http://helium.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -248,10 +265,10 @@ data:
         location /chrome/ {
             set $upstream http://chrome.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -261,10 +278,10 @@ data:
         location /edge/ {
             set $upstream http://edge.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -274,10 +291,10 @@ data:
         location /vivaldi/ {
             set $upstream http://vivaldi.apps.svc.cluster.local:3000;
             proxy_pass $upstream;
-            proxy_set_header Host $host;
+            proxy_set_header Host $visitor_host;
             proxy_set_header X-Real-IP $real_client_ip;
             proxy_set_header X-Forwarded-For $real_client_ip;
-            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Proto $visitor_scheme;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
@@ -415,6 +432,23 @@ data:
     map $host $first_run_held {
         default 0;
         include /etc/nginx/held/*.map;
+    }
+
+    # Shortcuts: the bare domain's /immich redirects to Immich's own address. homeserver.py writes the map from
+    # services.json; with ACCESS=local its default sends every other path to the landing page. No file = no shortcuts.
+    map $uri $shortcut_url {
+        include /etc/nginx/shortcuts/*.map;
+    }
+
+    # The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+    map $host $visitor_scheme {
+        default https;
+    }
+
+    # The address the visitor used, for the Host header. Public addresses have no port; a local
+    # server on a port other than 80 needs it, or an app's redirects lose it.
+    map $host $visitor_host {
+        default "$host";
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
@@ -569,6 +603,23 @@ data:
     map $host $first_run_held {
         default 0;
         include /etc/nginx/held/*.map;
+    }
+
+    # Shortcuts: the bare domain's /immich redirects to Immich's own address. homeserver.py writes the map from
+    # services.json; with ACCESS=local its default sends every other path to the landing page. No file = no shortcuts.
+    map $uri $shortcut_url {
+        include /etc/nginx/shortcuts/*.map;
+    }
+
+    # The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+    map $host $visitor_scheme {
+        default https;
+    }
+
+    # The address the visitor used, for the Host header. Public addresses have no port; a local
+    # server on a port other than 80 needs it, or an app's redirects lose it.
+    map $host $visitor_host {
+        default "$host";
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at

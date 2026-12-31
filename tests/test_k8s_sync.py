@@ -1305,3 +1305,9 @@ def test_uptime_kuma_never_keeps_a_monitor_for_a_removed_container():
     why = dict((m["id"], w) for m, w in mr.monitors_to_delete(existing, known, excl, 7, D, True, {"init-job"}))
     assert "one-shot" in why[4] and "retired" in why[2] and "no longer defined" in why[3]
     assert not mr.should_create("clamav-watchdog") and mr.should_create("clamav")
+
+
+def test_nginx_plain_pods_need_no_url_scheme():
+    """The template's ${URL_SCHEME} is a Compose setting (ACCESS). Left in, nginx refuses to start in the pods."""
+    text = (REPO / "kubernetes/generated/apps/nginx-plain/configmaps.yaml").read_text()
+    assert "${URL_SCHEME}" not in text and "${URL_PORT}" not in text and "default https;" in text

@@ -17,7 +17,7 @@
   "services": [
     {
       "slug": "beszel",
-      "tier": "min",
+      "tier": "monitoring",
       "name": "Beszel",
       "category": "system",
       "icon": "green",
@@ -33,12 +33,12 @@
     },
     {
       "slug": "cloudflared",
-      "tier": "min",
+      "tier": "expose",
       "idle_mb": 38
     },
     {
       "slug": "acme",
-      "tier": "min"
+      "tier": "expose"
     },
     {
       "slug": "nginx-plain",
@@ -46,7 +46,7 @@
     },
     {
       "slug": "portainer",
-      "tier": "min",
+      "tier": "monitoring",
       "name": "Portainer",
       "category": "system",
       "icon": "blue",
@@ -61,7 +61,7 @@
     },
     {
       "slug": "docs",
-      "tier": "min",
+      "tier": "monitoring",
       "name": "Docsify",
       "category": "system",
       "icon": "teal",
@@ -137,6 +137,9 @@
     {
       "slug": "vaultwarden",
       "tier": "core",
+      "shortcuts": [
+        "passwords"
+      ],
       "name": "Vaultwarden",
       "category": "dev",
       "subcategory": "identity",
@@ -187,6 +190,9 @@
     {
       "slug": "immich",
       "tier": "core",
+      "shortcuts": [
+        "photos"
+      ],
       "name": "Immich",
       "category": "storage",
       "icon": "teal",
@@ -208,6 +214,9 @@
     {
       "slug": "nextcloud",
       "tier": "core",
+      "shortcuts": [
+        "files"
+      ],
       "name": "Nextcloud",
       "category": "storage",
       "icon": "blue",
@@ -293,6 +302,9 @@
     {
       "slug": "jellyfin",
       "tier": "core",
+      "shortcuts": [
+        "movies"
+      ],
       "name": "Jellyfin",
       "category": "storage",
       "icon": "purple",

@@ -15,6 +15,8 @@ cp services/vaultwarden/.env.example services/vaultwarden/.env
 uv run homeserver.py dev up vaultwarden
 ```
 
+Its address follows `ACCESS` ([03](../03-access.md)): `https://vaultwarden.<domain>`, or `http://vaultwarden.localhost` with `ACCESS=local`.
+
 **First login:** `SIGNUPS_ALLOWED` defaults to `false` (closed) — set it to `true` first, `up`/restart, browse to `https://vaultwarden.${DOMAIN}` (or `http://<ip>:8200` in dev) and register your first account directly on that page, then set it back to `false` and restart. See Registration below for adding more accounts afterward without reopening public signup.
 
 ## Health endpoint

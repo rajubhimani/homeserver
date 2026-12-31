@@ -176,6 +176,10 @@ So `setup`, `start` and `plan` ([18 — Guided setup](18-guided-setup.md)) handl
 
 Then put it in a goal in `setup.json` (see [18](18-guided-setup.md#adding-a-goal-or-an-app)). `tests/test_stack.py` fails until it is offered somewhere.
 
+### App addresses (`ACCESS`)
+
+An app that needs its own address gets `${URL_SCHEME:-https}://<app>.${DOMAIN}${URL_PORT:-}`, never a fixed `https://`: `homeserver.py` sets both from `ACCESS` ([03](03-access.md)), and the defaults are the public form. In `nginx-plain`'s template, pass `Host $visitor_host` and `X-Forwarded-Proto $visitor_scheme`.
+
 ### Config rules (`# @check` lines)
 
 `.env.example` is the schema the start-up config check reads ([15 — Starting services](15-starting-services.md#what-happens-automatically-during-any-start)). There's no second copy in code. A `# @check` line in the comments directly above a key adds rules for that key:
@@ -189,6 +193,7 @@ APP_KEY=PLEASE_CHANGE_ME_32_CHARACTERS_X
 | Rule | Value must be |
 | --- | --- |
 | `required` | not empty |
+| `optional` | anything, and the key may be missing from the `.env`: only for a setting whose default keeps older installs unchanged |
 | `len=N` / `min-len=N` | exactly / at least N characters |
 | `int`, `port`, `bool` | a whole number; 1-65535; true/false, yes/no, on/off, 1/0 |
 | `url`, `email`, `ip`, `hex` | `scheme://host…`; `name@host.tld`; an IPv4/IPv6 address; 0-9 a-f only |

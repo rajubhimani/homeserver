@@ -64,6 +64,9 @@ services:
       NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER}
       NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD}
       DOMAIN: ${DOMAIN}
+      # Read by hooks/before-starting/02-configure-proxy.sh (homeserver.py sets both from ACCESS)
+      URL_SCHEME: ${URL_SCHEME:-https}
+      URL_PORT: ${URL_PORT:-}
       NEXTCLOUD_TRUSTED_DOMAINS: localhost *.${DOMAIN}
       # Correct var name for v25+ is TRUSTED_PROXIES (no NEXTCLOUD_ prefix) —
       # reverse-proxy.config.php reads this directly via getenv('TRUSTED_PROXIES')

@@ -13,7 +13,7 @@ cp services/docs/.env.example services/docs/.env
 uv run homeserver.py dev up docs
 ```
 
-Open `https://docs.<domain>/` (or `http://<host>:8144` in dev).
+Open `https://docs.<domain>/`, or `http://docs.localhost` with `ACCESS=local`. It is optional (monitoring tier): the landing page shows its Docs button only while this runs. Pages use the system's fonts, and the Plausible script is left out with `ACCESS=local`, so nothing is requested from the internet.
 
 ## Using it day to day
 

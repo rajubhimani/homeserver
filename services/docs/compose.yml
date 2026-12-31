@@ -8,6 +8,9 @@ services:
           memory: 128M
     restart: unless-stopped
     env_file: .env
+    environment:
+      DOMAIN: ${DOMAIN}
+      URL_SCHEME: ${URL_SCHEME:-https}
     entrypoint: ["/entrypoint.sh"]
     volumes:
       - ./index.html:/template/index.html:ro

@@ -13,7 +13,7 @@ From a bare machine to a running stack, in order. Each step uses a `make` comman
 | Machine | Any x86-64 box, 8 GB+ RAM (4 GB runs only `min` + a few apps) |
 | OS | Fedora (this host) or Ubuntu/Debian LTS. Both are covered below |
 | Disks | One for the OS + Docker (SSD), one for data (`service_data/`), optionally one for media |
-| Network | A domain on Cloudflare for public HTTPS, or Tailscale for private access only |
+| Network | Nothing for use on the machine itself. A domain on Cloudflare for public HTTPS, or Tailscale for private access from other devices |
 | Tools | `git`, `make`, Docker Engine + compose plugin, [uv](https://docs.astral.sh/uv/) |
 
 ```bash
@@ -47,7 +47,9 @@ Runs `uv sync`, creates `.env` from `.env.example` (mode 600), switches git to t
 
 | Key | Set to |
 | --- | --- |
-| `DOMAIN` | your domain, e.g. `home.mydomain.net`, or `localhost` on a machine with no domain (every service's `.env` uses `${DOMAIN}`). The example's `yourdomain.com` stops every start |
+| `ACCESS` | `local` (the example's value): only this machine, `http://<app>.localhost`, no domain needed. `internet`: `https://<app>.<DOMAIN>` through the tunnel. **Missing counts as `internet`**, so a server set up before this setting keeps working ([03](docs/03-access.md)) |
+| `DOMAIN` | for `ACCESS=internet`: your domain, e.g. `home.mydomain.net`. The example's `yourdomain.com` then stops every start. Ignored with `local` |
+| `PROXY_PORT` | the proxy's port. Empty: 80 with `local`, 8180 with `internet` |
 | `HOMESERVER_ENV` | `dev` (ports on every interface) or `prod` (127.0.0.1 + 10.8.0.1 only). The default for every `make` target; override per command with `ENV=prod` |
 | `DATA_DIR` / `MEDIA_DIR` / `BACKUP_ROOT` | **required**, nothing is guessed: where every service's data, the media and the snapshots go, e.g. `~/service_data`, `~/service_data/media`, `~/service_data/backup` on one disk, or `/mnt/data/homeserver`, `/mnt/media`, `/mnt/backup` with more drives. A command that needs an empty one stops and names it. `uv run homeserver.py paths` shows the result, and `make host-setup` finds the drives they're on. Note `BACKUP_ROOT` down outside this machine: if `.env` is lost, `restore-host-config --from <BACKUP_ROOT>` brings it back |
 | `HOMESERVER_USERS` | how many people use it (scales memory limits) |
@@ -107,14 +109,14 @@ See [docker/README.md](docker/README.md).
 
 ## 6. Access: Cloudflare Tunnel or Tailscale
 
-Pick one: [03 — Choose access method](docs/03-access.md), then [03a Cloudflare](docs/03a-cloudflare.md) (public HTTPS, no inbound port) or [03b Tailscale](docs/03b-tailscale.md). The reverse proxy is in [04](docs/04-nginx.md).
+Skip this with `ACCESS=local`. To reach the server from other devices, pick one: [03 — Choose access method](docs/03-access.md), then [03a Cloudflare](docs/03a-cloudflare.md) (public HTTPS, no inbound port) or [03b Tailscale](docs/03b-tailscale.md). The reverse proxy is in [04](docs/04-nginx.md).
 
 ## 7. Service configuration
 
 Every service reads its settings and secrets from `services/<name>/.env`. The quickest way is `make setup`: five questions, then every `.env` your apps need is written and they start ([18 — Guided setup](docs/18-guided-setup.md)). Steps 7 and 8 are the same thing by hand.
 
 ```bash
-make env s="cloudflared nginx-plain landing docs portainer beszel"   # write each .env, passwords generated
+make env s="nginx-plain landing"   # write each .env, passwords generated (ACCESS=internet: also cloudflared acme)
 make env-check            # which services still have no .env
 ```
 
@@ -123,7 +125,7 @@ make env-check            # which services still have no .env
 ## 8. First start
 
 ```bash
-make up-min               # proxy, tunnel, landing page, docs, Portainer
+make up-min               # proxy and landing page (ACCESS=internet: also the tunnel and certificates)
 make status               # ● running / ○ stopped, tier by tier
 make up-core              # Nextcloud, Immich, Vaultwarden, Authentik, ...
 make up-daily             # opt-in tiers: daily, browser, office, automation-ai, extra

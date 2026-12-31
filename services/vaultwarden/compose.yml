@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DOMAIN: https://vaultwarden.${DOMAIN}
+      DOMAIN: ${URL_SCHEME:-https}://vaultwarden.${DOMAIN}${URL_PORT:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN}
       SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED:-false}
     volumes:

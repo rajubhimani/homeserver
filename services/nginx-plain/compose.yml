@@ -10,6 +10,9 @@ services:
     env_file: .env
     environment:
       DOMAIN: ${DOMAIN}
+      # http with ACCESS=local, else https (homeserver.py sets it): what apps are told the visitor used
+      URL_SCHEME: ${URL_SCHEME:-https}
+      URL_PORT: ${URL_PORT:-}
     # nginx:alpine automatically processes templates/*.conf.template via envsubst
     # AND auto-runs every /docker-entrypoint.d/*.sh script, both on startup.
     volumes:
@@ -17,6 +20,8 @@ services:
       - ${DATA_ROOT}/certs:/etc/nginx/certs:ro
       # First-run guard: hostnames held until their admin account exists (homeserver.py writes them)
       - ${DATA_ROOT}/held:/etc/nginx/held:ro
+      # <server>/immich -> Immich's own address (homeserver.py writes it from services.json)
+      - ${DATA_ROOT}/shortcuts:/etc/nginx/shortcuts:ro
       # Turns on the HTTPS listeners when the acme service has put a certificate in certs/
       - ./docker-entrypoint.d/30-enable-tls.sh:/docker-entrypoint.d/30-enable-tls.sh:ro
       - ./html/browser-hub:/usr/share/nginx/html/browser-hub:ro

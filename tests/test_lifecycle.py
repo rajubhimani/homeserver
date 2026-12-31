@@ -375,6 +375,7 @@ def test_wg_tunnel_off_makes_wg_easy_manual_and_skips_the_tunnel_prompt(monkeypa
     _REAL_ENSURE_WG("adguard-home", "prod")
     assert started == []
 
+    monkeypatch.setattr(hs, "LOCAL_ACCESS", False)  # local turns a typed dev into prod
     dropped: list[str] = []
     monkeypatch.setattr(hs, "_without_tunnel_ports", lambda service, files: dropped.append(service))
     hs.compose_files("adguard-home", "prod")

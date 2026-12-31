@@ -3,7 +3,16 @@ services:
     image: nginx:1.31.11-alpine
     container_name: landing
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     env_file: .env
+    environment:
+      DOMAIN: ${DOMAIN}
+      # The addresses the cards link to (homeserver.py sets both from ACCESS)
+      URL_SCHEME: ${URL_SCHEME:-https}
+      URL_PORT: ${URL_PORT:-}
     entrypoint: ["/entrypoint.sh"]
     volumes:
       - ./index.html:/template/index.html:ro

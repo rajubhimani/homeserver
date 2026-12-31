@@ -1362,7 +1362,8 @@ def nginx_plain() -> dict[str, list[dict]]:
     ov = load_overrides(svc)
     s = next(iter(load_compose(svc)["services"].values()))
     text = NGINX_TEMPLATE.read_text()
-    header = text[:text.index("\nserver {")]
+    # Traefik ends HTTPS in front of these pods: what ACCESS decides under Compose is always https and no port here
+    header = text[:text.index("\nserver {")].replace("${URL_SCHEME}", "https").replace("${URL_PORT}", "")
     blocks = nginx_blocks()
     health = next(b for b in blocks if "server_name _;" in b)
     files: dict[str, list[dict]] = {}

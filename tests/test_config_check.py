@@ -30,6 +30,13 @@ GOOD = "POSTGRES_PASSWORD=s3cret-and-long\nAPP_PORT=8080\nLOG_LEVEL=info\nEXTRA=
 COMPOSE = "services:\n  app:\n    image: x\n    ports: ['${APP_PORT}:80']\n"
 
 
+@pytest.fixture(autouse=True)
+def public_access(monkeypatch):
+    """DOMAIN is only checked when it is used: test that, whatever ACCESS this machine's own .env has."""
+    monkeypatch.setattr(hs, "LOCAL_ACCESS", False)
+    monkeypatch.setattr(hs, "ACCESS", hs.Access.INTERNET)
+
+
 @pytest.fixture
 def svc(fake, tmp_path, monkeypatch):
     """A service 'app' under its own SERVICES_DIR, a root .env that passes, and the real config check."""

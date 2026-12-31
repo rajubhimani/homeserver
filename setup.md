@@ -173,7 +173,7 @@ Quick links for day-to-day use once the stack is running.
 
 ```bash
 # Service tiers — MIN ⊂ CORE ⊂ ALL
-uv run homeserver.py dev up min          # infrastructure only (beszel, cloudflared, acme, nginx-plain, landing, docs, portainer)
+uv run homeserver.py dev up min          # proxy and landing page (plus cloudflared and acme with ACCESS=internet)
 uv run homeserver.py dev up core         # min + nextcloud
 uv run homeserver.py dev up all          # everything (core + all extra services)
 

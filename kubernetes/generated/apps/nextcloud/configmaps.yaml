@@ -43,8 +43,8 @@ data:
     # Skip if Nextcloud isn't installed yet (first-run)
     php /var/www/html/occ config:system:get installed 2>/dev/null | grep -q 'true' || exit 0
 
-    php /var/www/html/occ config:system:set overwrite.cli.url --value="https://nextcloud.${DOMAIN:-localhost}"
-    php /var/www/html/occ config:system:set overwriteprotocol --value="https"
+    php /var/www/html/occ config:system:set overwrite.cli.url --value="${URL_SCHEME:-https}://nextcloud.${DOMAIN:-localhost}${URL_PORT:-}"
+    php /var/www/html/occ config:system:set overwriteprotocol --value="${URL_SCHEME:-https}"
 
     # Trusted domains — localhost + the configured domain
     php /var/www/html/occ config:system:set trusted_domains 0 --value="localhost"

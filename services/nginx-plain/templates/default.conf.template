@@ -19,6 +19,23 @@ map $host $first_run_held {
     include /etc/nginx/held/*.map;
 }
 
+# Shortcuts: the bare domain's /immich redirects to Immich's own address. homeserver.py writes the map from
+# services.json; with ACCESS=local its default sends every other path to the landing page. No file = no shortcuts.
+map $uri $shortcut_url {
+    include /etc/nginx/shortcuts/*.map;
+}
+
+# The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+map $host $visitor_scheme {
+    default ${URL_SCHEME};
+}
+
+# The address the visitor used, for the Host header. Public addresses have no port; a local
+# server on a port other than 80 needs it, or an app's redirects lose it.
+map $host $visitor_host {
+    default "$host${URL_PORT}";
+}
+
 # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
 # this layer is always cloudflared's own container IP (confirmed live) —
 # CF-Connecting-IP is the header Cloudflare's edge always sets accurately to
@@ -61,6 +78,9 @@ server {
     listen 80;
     access_log /var/log/nginx/access.log cf_combined;
     server_name ${DOMAIN};
+    if ($shortcut_url) {
+        return 302 $shortcut_url;
+    }
     return 301 https://www.${DOMAIN}$request_uri;
 }
 
@@ -84,10 +104,10 @@ server {
     location / {
         set $upstream http://landing:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -99,10 +119,10 @@ server {
     location / {
         set $upstream http://openproject:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 500M;
         proxy_read_timeout 300s;
     }
@@ -116,10 +136,10 @@ server {
     location / {
         set $upstream http://erpnext:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 50m;
         proxy_read_timeout 120s;
     }
@@ -133,10 +153,10 @@ server {
     location / {
         set $upstream http://dockge:5001;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -154,10 +174,10 @@ server {
     location / {
         set $upstream http://portainer:9000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -172,10 +192,10 @@ server {
     location / {
         set $upstream http://plane-proxy:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 100M;
     }
 }
@@ -188,10 +208,10 @@ server {
     location / {
         set $upstream http://invoiceshelf:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -203,10 +223,10 @@ server {
     location / {
         set $upstream http://firefly:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -218,10 +238,10 @@ server {
     location / {
         set $upstream http://firefly-importer:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -235,10 +255,10 @@ server {
     location / {
         set $upstream http://ghostfolio:3333;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -251,10 +271,10 @@ server {
         set $upstream http://appflowy-nginx:80;
         proxy_pass $upstream;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         client_max_body_size 512m;
@@ -271,10 +291,10 @@ server {
     location / {
         set $upstream http://syncthing:8384;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -286,10 +306,10 @@ server {
     location / {
         set $upstream http://authentik-server:9000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_set_header X-Forwarded-Host $host;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -305,10 +325,10 @@ server {
     location / {
         set $upstream http://miniflux:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -320,10 +340,10 @@ server {
     location / {
         set $upstream http://vikunja:3456;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -338,10 +358,10 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -353,10 +373,10 @@ server {
     location / {
         set $upstream http://silverbullet:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -370,10 +390,10 @@ server {
     location / {
         set $upstream http://code-server:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -416,10 +436,10 @@ server {
     location / {
         set $upstream http://outline:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -431,10 +451,10 @@ server {
     location / {
         set $upstream http://bookstack:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -536,10 +556,10 @@ server {
         # full /firefox/... path forwarded unchanged, not stripped, so their
         # own generated asset/API/WebSocket URLs line up with what they receive.
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -549,10 +569,10 @@ server {
     location /chromium/ {
         set $upstream http://chromium:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -562,10 +582,10 @@ server {
     location /brave/ {
         set $upstream http://brave:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -575,10 +595,10 @@ server {
     location /mullvad-browser/ {
         set $upstream http://mullvad-browser:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -588,10 +608,10 @@ server {
     location /librewolf/ {
         set $upstream http://librewolf:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -601,10 +621,10 @@ server {
     location /zen/ {
         set $upstream http://zen:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -614,10 +634,10 @@ server {
     location /helium/ {
         set $upstream http://helium:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -627,10 +647,10 @@ server {
     location /chrome/ {
         set $upstream http://chrome:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -640,10 +660,10 @@ server {
     location /edge/ {
         set $upstream http://edge:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -653,10 +673,10 @@ server {
     location /vivaldi/ {
         set $upstream http://vivaldi:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -696,10 +716,10 @@ server {
     location / {
         set $upstream http://excalidraw:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Authentik forward-auth — see docs/services/authentik.md
         auth_request /outpost.goauthentik.io/auth/nginx;
         error_page 401 = @goauthentik_proxy_signin;
@@ -738,10 +758,10 @@ server {
     location / {
         set $upstream http://karakeep:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -753,10 +773,10 @@ server {
     location / {
         set $upstream http://ntfy:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -781,10 +801,10 @@ server {
     location / {
         set $upstream http://it-tools:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -796,10 +816,10 @@ server {
     location / {
         set $upstream http://n8n:5678;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -814,10 +834,10 @@ server {
     location / {
         set $upstream http://airflow-apiserver:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -832,10 +852,10 @@ server {
     location / {
         set $upstream http://temporal-ui:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -877,10 +897,10 @@ server {
     location / {
         set $upstream http://dagster-webserver:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -922,10 +942,10 @@ server {
     location / {
         set $upstream http://mailpit:8025;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -967,10 +987,10 @@ server {
     location / {
         set $upstream http://mattermost:8065;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -985,10 +1005,10 @@ server {
     location / {
         set $upstream http://rocketchat:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1003,10 +1023,10 @@ server {
     location / {
         set $upstream http://zulip:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1025,10 +1045,10 @@ server {
     location / {
         set $upstream http://mail-archiver:5000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Exports and restores stream for a long time before finishing.
         proxy_read_timeout 600s;
         proxy_send_timeout 600s;
@@ -1044,10 +1064,10 @@ server {
     location / {
         set $upstream http://bichon:15630;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_read_timeout 600s;
         proxy_send_timeout 600s;
     }
@@ -1061,10 +1081,10 @@ server {
     location / {
         set $upstream http://wallabag:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1076,10 +1096,10 @@ server {
     location / {
         set $upstream http://atuin:8888;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1091,10 +1111,10 @@ server {
     location / {
         set $upstream http://adguard-home:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1106,10 +1126,10 @@ server {
     location / {
         set $upstream http://orangehrm:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1121,10 +1141,10 @@ server {
     location / {
         set $upstream http://nocodb:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1136,10 +1156,10 @@ server {
     location / {
         set $upstream http://listmonk:9000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1151,10 +1171,10 @@ server {
     location / {
         set $upstream http://documenso:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1166,10 +1186,10 @@ server {
     location / {
         set $upstream http://calcom:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1181,10 +1201,10 @@ server {
     location / {
         set $upstream http://plausible:8000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Plausible's UI is Phoenix LiveView — account creation, the
         # dashboard, etc. run over a WebSocket, not plain HTTP requests.
         # Without these, nginx proxies as HTTP/1.0 with Connection: close,
@@ -1204,10 +1224,10 @@ server {
     location / {
         set $upstream http://penpot-frontend:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1241,10 +1261,10 @@ server {
     location /app/ {
         set $upstream http://coolify-realtime:6001;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1259,10 +1279,10 @@ server {
     location /terminal/ws {
         set $upstream http://coolify-realtime:6002;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1271,10 +1291,10 @@ server {
     location / {
         set $upstream http://coolify:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1313,10 +1333,10 @@ server {
     location / {
         set $upstream http://supabase-kong:8000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1331,10 +1351,10 @@ server {
     location / {
         set $upstream http://audiobookshelf:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1354,10 +1374,10 @@ server {
     location / {
         set $upstream http://nextcloud:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 10G;
         proxy_read_timeout 300s;
         # Stream straight through; buffering to disk stalls seeks/tokens and delays uploads
@@ -1380,10 +1400,10 @@ server {
     location / {
         set $upstream http://onlyoffice:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Real-time co-editing runs over WebSocket
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -1401,10 +1421,10 @@ server {
     location / {
         set $upstream http://whiteboard:3002;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Real-time collaboration runs over WebSocket (socket.io)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -1421,10 +1441,10 @@ server {
     location / {
         set $upstream http://immich-server:2283;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1444,10 +1464,10 @@ server {
     location / {
         set $upstream http://jellyfin:8096;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1466,10 +1486,10 @@ server {
     location / {
         set $upstream http://vaultwarden:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1484,10 +1504,10 @@ server {
     location / {
         set $upstream http://paperless:8000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 100M;
     }
 }
@@ -1500,10 +1520,10 @@ server {
     location / {
         set $upstream http://stirling-pdf-lite:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 500M;
     }
 }
@@ -1516,10 +1536,10 @@ server {
     location / {
         set $upstream http://stirling-pdf:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 500M;
     }
 }
@@ -1532,10 +1552,10 @@ server {
     location / {
         set $upstream http://guacamole:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Guacamole's client/server tunnel runs over WebSocket
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -1552,10 +1572,10 @@ server {
     location / {
         set $upstream http://mealie:9000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
     }
 }
 
@@ -1567,10 +1587,10 @@ server {
     location / {
         set $upstream http://homebox:7745;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1586,10 +1606,10 @@ server {
     location / {
         set $upstream http://open-webui:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_http_version 1.1;
@@ -1608,10 +1628,10 @@ server {
     location / {
         set $upstream http://ollama:11434;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_read_timeout 300s;
         # Stream straight through; buffering to disk stalls seeks/tokens and delays uploads
@@ -1660,10 +1680,10 @@ server {
         set $upstream http://forgejo:3000;
         proxy_pass $upstream;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # Without this, nginx's 1M default rejects large git pushes over HTTP and,
         # separately, an Actions runner's UpdateLog calls once a job's accumulated
         # log output crosses 1M (routine for a multi-version test matrix) -- surfaces
@@ -1681,10 +1701,10 @@ server {
     location / {
         set $upstream http://gitlab:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         client_max_body_size 500M;
         proxy_read_timeout 300s;
     }
@@ -1698,10 +1718,10 @@ server {
     location / {
         set $upstream http://uptime-kuma:3001;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1716,10 +1736,10 @@ server {
     location / {
         set $upstream http://dozzle:8080;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         # SSE support for real-time log streaming
         proxy_set_header Connection "";
         proxy_http_version 1.1;
@@ -1767,10 +1787,10 @@ server {
     location / {
         set $upstream http://beszel:8090;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1785,10 +1805,10 @@ server {
     location / {
         set $upstream http://grafana:3000;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1819,10 +1839,10 @@ server {
     location / {
         set $upstream http://172.18.0.1:51821;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -1859,10 +1879,10 @@ server {
     location / {
         set $upstream http://docs:80;
         proxy_pass $upstream;
-        proxy_set_header Host $host;
+        proxy_set_header Host $visitor_host;
         proxy_set_header X-Real-IP $real_client_ip;
         proxy_set_header X-Forwarded-For $real_client_ip;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;

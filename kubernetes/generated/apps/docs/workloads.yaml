@@ -23,7 +23,7 @@ spec:
         homeserver/service: docs
         app.kubernetes.io/name: docs
       annotations:
-        homeserver/config-sha256: 745d9ffbb12be95ac808401fb89b9f2f8436659a4a36f93d0fcdfbae2411ee56
+        homeserver/config-sha256: d7b96dc898b316e19892a64257896a0568905dd4c18c66f4e3cf9f6dcf312a54
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -55,6 +55,11 @@ spec:
             name: homeserver-root
         - secretRef:
             name: docs-env
+        env:
+        - name: DOMAIN
+          value: $(DOMAIN)
+        - name: URL_SCHEME
+          value: https
         ports:
         - containerPort: 80
         readinessProbe:

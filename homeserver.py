@@ -39,7 +39,7 @@ Usage:
                                                 everything else — a plain restart does not fix this)
 
 Service tiers:
-  min    — bare minimum to run the server (beszel, cloudflared, nginx-plain, landing, docs, portainer)
+  min    — bare minimum to run the server (nginx-plain, landing; plus cloudflared, acme with ACCESS=internet)
   core   — full default stack, includes min. 'up core' bootstraps any of min
            NOT already running (idempotent otherwise); 'down core' stops
            ONLY core, min is left running — 'down all' is the only command
@@ -118,6 +118,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import string
 import subprocess
 import sys
@@ -274,14 +275,45 @@ MEDIA_DIR = root_path(_ROOT_ENV, "MEDIA_DIR")
 SERVICE_DATA_ROOT = DATA_DIR / "data" if DATA_DIR else None
 DB_DUMP_ROOT = DATA_DIR / "db_dump" if DATA_DIR else None
 
-DOMAIN = _ROOT_ENV.get("DOMAIN", "yourdomain.com")
+
+class Access(StrEnum):
+    """Who can reach this server (ACCESS in the root .env). It decides addresses and port binding, not which apps run."""
+
+    LOCAL = "local"  # this machine only: http://<app>.localhost, every port on 127.0.0.1, no domain or internet needed
+    INTERNET = "internet"  # the domain: https://<app>.<DOMAIN>, through the Cloudflare Tunnel (or the VPN)
+
+    __repr__ = str.__repr__
+
+
+def access_level(root_env: dict[str, str]) -> Access:
+    """ACCESS from the root .env. Unset = internet: how every install worked before the setting existed.
+    ValueError on an unknown value."""
+    return Access(root_env.get("ACCESS", "").strip().lower() or Access.INTERNET)
+
+
+try:
+    ACCESS = access_level(_ROOT_ENV)
+except ValueError:
+    print(f"ACCESS={_ROOT_ENV.get('ACCESS')!r} in .env: use one of {', '.join(Access)}", file=sys.stderr)
+    sys.exit(1)
+LOCAL_ACCESS = ACCESS is Access.LOCAL
+# Local apps live under *.localhost, which browsers resolve to this machine and trust without HTTPS.
+DOMAIN = "localhost" if LOCAL_ACCESS else _ROOT_ENV.get("DOMAIN", "yourdomain.com")
+# The host port nginx-plain answers on. Local addresses carry it unless it is 80; the domain's never do (the tunnel
+# reaches nginx-plain inside Docker).
+PROXY_PORT = _ROOT_ENV.get("PROXY_PORT", "").strip() or ("80" if LOCAL_ACCESS else "8180")
+if not (PROXY_PORT.isdigit() and 1 <= int(PROXY_PORT) <= 65535):
+    print(f"PROXY_PORT={PROXY_PORT!r} in .env: needs a port number (1-65535)", file=sys.stderr)
+    sys.exit(1)
+URL_SCHEME = "http" if LOCAL_ACCESS else "https"
+URL_PORT = f":{PROXY_PORT}" if LOCAL_ACCESS and PROXY_PORT != "80" else ""
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
 # dev or prod for the commands that take no env argument (check-config, env, start, stop, add, remove, setup).
-HOMESERVER_ENV_DEFAULT = _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
+HOMESERVER_ENV_DEFAULT = "prod" if LOCAL_ACCESS else _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
 # WG_TUNNEL=off (root .env): this machine doesn't run the WireGuard VPN (a laptop/dev box next to the 24/7 server).
 # wg-easy then behaves like a manual-tier service, prod never asks to start it, and services start without their
-# 10.8.0.1 port mapping. Default on = the server's behaviour.
-WG_TUNNEL = _ROOT_ENV.get("WG_TUNNEL", "on").strip().lower() not in ("off", "false", "no", "0")
+# 10.8.0.1 port mapping. Default on = the server's behaviour. Always off with ACCESS=local.
+WG_TUNNEL = not LOCAL_ACCESS and _ROOT_ENV.get("WG_TUNNEL", "on").strip().lower() not in ("off", "false", "no", "0")
 DOCKER_SOCKET = _ROOT_ENV.get("DOCKER_SOCKET", "/var/run/docker.sock")
 # The 'homeserver' network's subnet is pinned, never left to Docker. The browser containers have fixed IPs
 # inside it (compose: ipv4_address ${BROWSER_NET}.<n>, derived from this subnet below; the LAN-isolation rules
@@ -416,7 +448,10 @@ _SERVICES_DATA = load_services_json(BASE_DIR / "services.json")
 # Only entries with their own services/<slug>/ directory belong in lifecycle
 # commands; the landing page still renders every entry from services.json.
 def effective_tier(entry: dict) -> str | None:
-    """The tier the lifecycle commands use: services.json's, except wg-easy is manual while WG_TUNNEL=off."""
+    """The tier the lifecycle commands use: services.json's, except wg-easy is manual while WG_TUNNEL=off, and the
+    "expose" services (tunnel, certificates) belong to min with ACCESS=internet and are manual without it."""
+    if entry.get("tier") == "expose":
+        return "manual" if LOCAL_ACCESS else "min"
     if entry.get("slug") == "wg-easy" and not WG_TUNNEL:
         return "manual"
     return entry.get("tier")
@@ -1446,6 +1481,8 @@ def find_orphaned_volumes(service: str) -> list[str]:
 
 def compose_files(service: str, env: str) -> list[Path]:
     d = SERVICES_DIR / service
+    if LOCAL_ACCESS:
+        env = "prod"  # dev publishes ports on every interface; local means 127.0.0.1 only, whatever was typed
     files = [d / base_file(service)]
     env_file = d / f"compose.{env}.yml"
     if env_file.is_file():
@@ -1532,7 +1569,8 @@ def _without_tunnel_ports(service: str, files: list[Path]) -> Path | None:
         return None
     path = Path(tempfile.gettempdir()) / f"homeserver-no-wg-{service}.yml"
     path.write_text("\n".join(lines) + "\n")
-    info(f"{'WG_TUNNEL=off' if not WG_TUNNEL else 'wg-easy is off'}: {service} starts without its 10.8.0.1 port mapping(s)")
+    if not LOCAL_ACCESS:  # local never has the tunnel: nothing to report
+        info(f"{'WG_TUNNEL=off' if not WG_TUNNEL else 'wg-easy is off'}: {service} starts without its 10.8.0.1 port mapping(s)")
     return path
 
 
@@ -1560,9 +1598,46 @@ def compose_env(service: str) -> dict[str, str]:
     env["DATA_DIR"] = str(DATA_DIR)
     env["MEDIA_DIR"] = str(MEDIA_DIR)
     env["DOMAIN"] = DOMAIN
+    env["URL_SCHEME"] = URL_SCHEME
+    env["URL_PORT"] = URL_PORT
+    env["PROXY_PORT"] = PROXY_PORT
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
     return env
+
+
+# ── Shortcuts: <server>/immich opens Immich ─────────────────────────
+
+
+def app_url(entry: dict) -> str:
+    """Where a landing-page app opens, e.g. http://immich.localhost/ or https://browser.example.org/firefox/."""
+    path = entry.get("path", "").strip("/")
+    return f"{URL_SCHEME}://{entry.get('sub') or entry['slug']}.{DOMAIN}{URL_PORT}/{path + '/' if path else ''}"
+
+
+def shortcut_urls() -> dict[str, str]:
+    """Shortcut name -> the app's own address: every app on the landing page by its slug, plus its friendly
+    "shortcuts" in services.json. A redirect, not a sub-path: Immich and others can't run under one."""
+    apps = [s for s in _SERVICES_DATA["services"] if s.get("category")]
+    return {name: app_url(s) for s in apps for name in (s["slug"], *s.get("shortcuts", ()))}
+
+
+def write_shortcuts() -> None:
+    """The map nginx-plain's bare-domain block reads ($shortcut_url). Local: any other path opens the landing page."""
+    lines = ["# Written by homeserver.py from services.json at every nginx-plain start"]
+    if LOCAL_ACCESS:
+        lines.append(f'default "{URL_SCHEME}://status.{DOMAIN}{URL_PORT}/";')
+    lines += [f'"~*^/{re.escape(name)}/?$" "{url}";' for name, url in shortcut_urls().items()]
+    path = data_root_for("nginx-plain") / "shortcuts" / "shortcuts.map"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def local_port_taken(port: int) -> bool:
+    """Whether something already answers on 127.0.0.1:<port>."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def stop_proxy_conflict(service: str, env: str) -> None:
@@ -2768,6 +2843,7 @@ def do_paths(argv: list[str]) -> int:
 
 class Check(StrEnum):
     REQUIRED = "required"  # must not be empty
+    OPTIONAL = "optional"  # may be missing from the .env: the code has a default that keeps older installs as they are
     LEN = "len"  # len=N: exactly N characters
     MIN_LEN = "min-len"  # min-len=N: at least N characters
     INT = "int"  # a whole number
@@ -2915,7 +2991,8 @@ def env_file_problems(env_path: Path, example: Path, service: str | None,
     # DATA_ROOT and the other path settings that follow DATA_DIR/MEDIA_DIR: unset or empty means the automatic
     # <DATA_DIR>/... place (service_path), so only a value that is set is checked.
     auto_paths = set(managed_path_keys(service)) if service else set()
-    missing = [k for k in schema if k not in values and not (service and k in INJECTED_KEYS) and k not in auto_paths]
+    optional = {k for k, spec in schema.items() if any(check is Check.OPTIONAL for check, _ in spec.rules)}
+    missing = [k for k in schema if k not in values and k not in optional and not (service and k in INJECTED_KEYS) and k not in auto_paths]
     if missing:
         errors.append(f"missing {', '.join(missing)}: in .env.example but not in .env (copy them over and set them)")
     for key, value in values.items():
@@ -3048,6 +3125,8 @@ def draft_env(service: str, example: Path, existing: dict[str, str] | None, root
     schema = env_schema(example)
     report = EnvReport(service=service, created=existing is None)
     have = dict(existing or {})
+    if access_level(root_env) is Access.LOCAL:
+        root_env = {**root_env, "DOMAIN": "localhost"}
     domain = root_env.get("DOMAIN", "").strip() or DOMAIN
     values: dict[str, str] = {**have, "DOMAIN": have.get("DOMAIN", domain)}
     todo = [k for k in schema if k not in have]
@@ -3232,7 +3311,10 @@ def root_config_problems() -> tuple[list[str], list[str]]:
     example = BASE_DIR / ".env.example"
     if not example.is_file():
         return [], []
-    return env_file_problems(BASE_DIR / ".env", example, None)
+    errors, warnings = env_file_problems(BASE_DIR / ".env", example, None)
+    if LOCAL_ACCESS:  # DOMAIN isn't used, so the example's value is fine
+        errors = [e for e in errors if not e.startswith("DOMAIN ")]
+    return errors, warnings
 
 
 def config_ready(service: str, env: str, repair: bool = True) -> bool:
@@ -3403,6 +3485,14 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
     # asking to stop the service, so skip the auto-backup for it.
     if service in ("landing", "nginx-plain"):
         do_down(service, env, None, no_backup=True)
+    # Checked before compose: its "port in use" retry below kills whatever holds the port, and on 80 that is
+    # likely the user's own web server.
+    if service == "nginx-plain" and not LOCAL_ACCESS and DOMAIN == "localhost":
+        warn("DOMAIN is localhost but ACCESS is internet: set your domain, or ACCESS=local, in the root .env")
+    if service == "nginx-plain" and LOCAL_ACCESS and local_port_taken(int(PROXY_PORT)):
+        error(f"Port {PROXY_PORT} is already used by another program on this machine: stop it, or set "
+              f"PROXY_PORT=8180 in the root .env (apps then open at http://<app>.localhost:8180)")
+        return False
 
     files = compose_files(service, env)
     cenv = compose_env(service)
@@ -3422,6 +3512,8 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
             p.mkdir(parents=True, exist_ok=True)
     for folder in mounted_subfolders(service, texts):
         folder.mkdir(parents=True, exist_ok=True)
+    if service == "nginx-plain":
+        write_shortcuts()
 
     if profile:
         info(f"Starting {service} ({env}) --profile {profile}...")
@@ -3558,6 +3650,8 @@ def do_update(service: str, env: str, profile: str | None = None) -> bool:
 
     files = compose_files(service, env)
     cenv = compose_env(service)
+    if service == "nginx-plain":
+        write_shortcuts()
 
     info(f"Pulling latest images for {service}...")
     if not BACKEND.compose_pull(files, cenv):
@@ -3586,6 +3680,8 @@ def do_restart(service: str, env: str, profile: str | None) -> bool:
 
     files = compose_files(service, env)
     cenv = compose_env(service)
+    if service == "nginx-plain":
+        write_shortcuts()
 
     if profile:
         info(f"Restarting {service} ({env}) --profile {profile}...")
@@ -4501,7 +4597,7 @@ def show_help() -> None:
     print("    prod   ports on 127.0.0.1 only (nginx proxy handles external)")
     print()
     print(f"  {BOLD}Tiers:{RESET}")
-    print("    min     bare minimum — beszel, cloudflared, nginx-plain, landing, docs, portainer")
+    print("    min     bare minimum — nginx-plain, landing (plus cloudflared, acme with ACCESS=internet)")
     print("    core    full default stack — 'up core' bootstraps min if not already running;")
     print("            'down core' stops only core, min stays up")
     print("    daily   apps used regularly but not core infra — opt-in, NOT included by 'core';")
@@ -4708,7 +4804,7 @@ def run_list(action_fn, services: list[str], env: str, profile: str | None, labe
 # stack.toml (git-ignored, saved with the root .env in every host snapshot) holds the setup answers; the apps are
 # worked out from them with setup.json's goals and services.json's needs / comes_with / uses (stack.py). up/down
 # stay for trying one app without changing the stack. The base (the min tier, plus wg-easy while WG_TUNNEL is on,
-# minus cloudflared when the server isn't reached through the domain) is under everything and never stopped here.
+# with cloudflared only when the server is reached through the domain) is under everything and never stopped here.
 
 STACK_FILE = BASE_DIR / "stack.toml"
 SETUP_FILE = BASE_DIR / "setup.json"
@@ -5248,6 +5344,13 @@ def _check_folder(key: str, value: str) -> str | None:
     return None
 
 
+def reach_env(stk: stacklib.Stack) -> dict[str, str]:
+    """The root .env values that follow from who uses the server and how it is reached."""
+    outside = {stacklib.Reach.DOMAIN, stacklib.Reach.VPN} & set(stk.reach)
+    return {"HOMESERVER_USERS": str(stk.users), "ACCESS": str(Access.INTERNET if outside else Access.LOCAL),
+            "WG_TUNNEL": "on" if stacklib.Reach.VPN in stk.reach else "off", "HOMESERVER_ENV": "prod"}
+
+
 def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[stacklib.Stack, dict[str, str]]:
     """The five questions. Returns the answers and the root .env values to set. Defaults: your earlier answers."""
     root = load_env_file(BASE_DIR / ".env")
@@ -5268,6 +5371,8 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
         new = stacklib.Stack(users=p.users, goals=list(p.goals), choices={k: list(v) for k, v in p.choices.items()})
     else:
         new = stacklib.Stack()
+    if stk is None:
+        new.reach = [stacklib.Reach.HOME]  # start private: exposing the server is a choice, never the default
     while True:
         users = _ask("How many people will use it?", str(new.users))
         if users.isdigit() and int(users) >= 1:
@@ -5277,20 +5382,19 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     # 2. Reach
     print(f"\n{BOLD}2 of 5  How will you reach it?{RESET} Pick one or more, e.g. 2,3")
     reaches = list(stacklib.Reach)
-    labels = {stacklib.Reach.HOME: "At home only", stacklib.Reach.DOMAIN: "From anywhere, through your domain (Cloudflare Tunnel)",
+    labels = {stacklib.Reach.HOME: "On this computer only (no domain or internet needed)", stacklib.Reach.DOMAIN: "From anywhere, through your domain (Cloudflare Tunnel)",
               stacklib.Reach.VPN: "Privately from anywhere (WireGuard VPN)"}
     for i, r in enumerate(reaches, 1):
         print(f"  ({i}) {labels[r]}")
     default = ",".join(str(reaches.index(r) + 1) for r in new.reach)
     picked = _pick_numbers(_ask("Pick", default), len(reaches)) or _pick_numbers(default, len(reaches))
     new.reach = [reaches[i - 1] for i in dict.fromkeys(picked)]
-    root_set: dict[str, str] = {"HOMESERVER_USERS": str(new.users), "WG_TUNNEL": "on" if stacklib.Reach.VPN in new.reach else "off",
-                                "HOMESERVER_ENV": "prod"}
+    root_set = reach_env(new)
     current_domain = root.get("DOMAIN", "")
     if EXAMPLE_TEXT.search(current_domain):
         current_domain = ""
     needs_domain = stacklib.Reach.DOMAIN in new.reach
-    while True:
+    while root_set["ACCESS"] != Access.LOCAL:
         domain = _ask("Your domain, e.g. home.example.org" + ("" if needs_domain else " (or localhost)"),
                       current_domain or ("" if needs_domain else "localhost"))
         if domain and not EXAMPLE_TEXT.search(domain) and re.fullmatch(r"[A-Za-z0-9.-]+", domain):
@@ -5384,12 +5488,12 @@ def do_setup(argv: list[str]) -> int:
     if answers_file:
         stk = stacklib.load_stack(Path(answers_file))
         root = load_env_file(BASE_DIR / ".env")
-        missing = [k for k in ("DOMAIN", *PATH_KEYS) if not root.get(k) or EXAMPLE_TEXT.search(root.get(k, ""))]
+        needed = PATH_KEYS if reach_env(stk)["ACCESS"] == Access.LOCAL else ("DOMAIN", *PATH_KEYS)
+        missing = [k for k in needed if not root.get(k) or EXAMPLE_TEXT.search(root.get(k, ""))]
         if missing:
             error(f"--answers needs {', '.join(missing)} in the root .env (restore it from a backup, or set them): never guessed")
             return 1
-        root_set = {"HOMESERVER_USERS": str(stk.users), "WG_TUNNEL": "on" if stacklib.Reach.VPN in stk.reach else "off",
-                    "HOMESERVER_ENV": "prod"}
+        root_set = reach_env(stk)
     elif not sys.stdin.isatty():
         error("setup asks questions: run it in a terminal, or pass --answers stack.toml")
         return 1
@@ -5398,7 +5502,10 @@ def do_setup(argv: list[str]) -> int:
     apps = stacklib.stack_apps(stk, catalog)
     print()
     plan = show_plan(apps, stk, "prod", f"Your server · {stk.users} user(s) · {', '.join(stk.reach)} · email: {stk.email}")
-    base = [b for b in SERVICES_MIN if b != "cloudflared" or stacklib.Reach.DOMAIN in stk.reach]
+    # From the answers, not SERVICES_MIN: the ACCESS being written may differ from the one this process loaded.
+    tiers = {"min"} if root_set["ACCESS"] == Access.LOCAL else {"min", "expose"}
+    base = [s["slug"] for s in _SERVICES_DATA["services"] if s.get("tier") in tiers and is_managed_service(s)
+            and (s["slug"] != "cloudflared" or stacklib.Reach.DOMAIN in stk.reach)]
     if stacklib.Reach.VPN in stk.reach and (SERVICES_DIR / "wg-easy").is_dir():
         base.append("wg-easy")
     services = [*base, *plan.order]

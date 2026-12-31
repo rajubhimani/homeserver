@@ -23,7 +23,7 @@ spec:
         homeserver/service: nextcloud
         app.kubernetes.io/name: nextcloud
       annotations:
-        homeserver/config-sha256: d0db6b4b76c8bb6363004c22125debb1900025259f1d6b41c3b06e9b0b8098d5
+        homeserver/config-sha256: 6b898f805e550fef5974e58cb6075734e5b7a20b725e93a5c434808fa0f84c41
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -78,6 +78,10 @@ spec:
           value: $(CACHE_PORT)
         - name: TRUSTED_PROXIES
           value: 127.0.0.1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+        - name: URL_PORT
+          value: ''
+        - name: URL_SCHEME
+          value: https
         ports:
         - containerPort: 80
         readinessProbe:

@@ -23,7 +23,7 @@ spec:
         homeserver/service: landing
         app.kubernetes.io/name: landing
       annotations:
-        homeserver/config-sha256: 4720c2d99678166c8496da11fe6e9ad3e6fd83863821b66ce35440c828118775
+        homeserver/config-sha256: 80d78e00d17d33bed418add9ab9aa21b0295d1f5dc5b29f692a9af5e994db4ca
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -41,8 +41,14 @@ spec:
         - secretRef:
             name: landing-env
         env:
+        - name: DOMAIN
+          value: $(DOMAIN)
         - name: UPSTREAM_SUFFIX
           value: .apps.svc.cluster.local
+        - name: URL_PORT
+          value: ''
+        - name: URL_SCHEME
+          value: https
         - name: WG_EASY_HOST
           value: wg-easy.apps.svc.cluster.local
         ports:
@@ -74,6 +80,11 @@ spec:
           timeoutSeconds: 5
           periodSeconds: 10
           failureThreshold: 6
+        resources:
+          requests:
+            memory: 128Mi
+          limits:
+            memory: 128Mi
         volumeMounts:
         - name: files
           mountPath: /template/index.html

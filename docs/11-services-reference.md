@@ -14,9 +14,9 @@ Services are grouped into additive tiers, plus a manual-only group. Each tier bu
 
 | Tier | Command | Services |
 | --- | --- | --- |
-| `min` | `uv run homeserver.py dev up min` | beszel, cloudflared, acme, nginx-plain, portainer, docs, landing |
+| `min` | `uv run homeserver.py dev up min` | nginx-plain, landing; plus cloudflared and acme with `ACCESS=internet` ([03](03-access.md)) |
 | `core` | `uv run homeserver.py dev up core` | min + adguard-home, authentik, vaultwarden, firefly, immich, clamav, nextcloud, onlyoffice, whiteboard, jellyfin, forgejo, wg-easy, guacamole, it-tools, mailpit |
-| `monitoring` | `uv run homeserver.py dev up monitoring` | min + core + ntfy, uptime-kuma, observability, dozzle — **opt-in, never implied by `up core`** |
+| `monitoring` | `uv run homeserver.py dev up monitoring` | min + core + beszel, portainer, docs, ntfy, uptime-kuma, observability, dozzle — **opt-in, never implied by `up core`** |
 | `daily` | `uv run homeserver.py dev up daily` | min + core + monitoring + every daily service below — **opt-in, never implied by `up core`**; turned on/off explicitly |
 | `browser` | `uv run homeserver.py dev up browser` | min + core + monitoring + daily + the Browser Hub's 10 browsers — **opt-in, never implied by `up daily`** |
 | `office` | `uv run homeserver.py dev up office` | min + core + monitoring + daily + browser + every office service below — **opt-in, never implied by `up browser`** |
@@ -71,10 +71,10 @@ gitlab (redundant with forgejo at far higher memory cost).
 
 | Service | Container | Dev port | Container port | Tier |
 | --- | --- | --- | --- | --- |
-| Beszel | `beszel` | 8106 | 8090 | min |
+| Beszel | `beszel` | 8106 | 8090 | monitoring |
 | nginx-plain | `nginx-plain` | 8180 / 8443 | 80 / 443 | min |
-| Portainer | `portainer` | 9000 / 9445 | 9000 / 9443 | min |
-| Docs | `docs` | 8144 | 80 | min |
+| Portainer | `portainer` | 9000 / 9445 | 9000 / 9443 | monitoring |
+| Docs | `docs` | 8144 | 80 | monitoring |
 | Landing Page | `landing` | 8080 | 80 | min |
 | ntfy | `ntfy` | 8118 | 80 | monitoring |
 | AdGuard Home | `adguard-home` | 8123 (web UI) / 53 (DNS, LAN-wide) | 3000 / 53 | core |
@@ -189,9 +189,9 @@ UI at `http://<server>:8181`. Add proxy hosts manually through the web interface
 
 | Domain | Forward Hostname | Forward Port | Tier |
 | --- | --- | --- | --- |
-| `beszel.yourdomain.com` | `beszel` | `8090` | min |
-| `portainer.yourdomain.com` | `portainer` | `9000` | min |
-| `docs.yourdomain.com` | `docs` | `80` | min |
+| `beszel.yourdomain.com` | `beszel` | `8090` | monitoring |
+| `portainer.yourdomain.com` | `portainer` | `9000` | monitoring |
+| `docs.yourdomain.com` | `docs` | `80` | monitoring |
 | `ntfy.yourdomain.com` | `ntfy` | `80` | monitoring |
 | `nextcloud.yourdomain.com` | `nextcloud` | `80` | core |
 | `onlyoffice.yourdomain.com` | `onlyoffice` | `80` | core |

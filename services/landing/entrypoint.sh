@@ -1,7 +1,14 @@
 #!/bin/sh
 set -e
 YEAR=$(date +%Y)
+cp /template/index.html /tmp/index.html
+# Analytics only when a script is set and the server is public: nothing on a local server calls out.
+if [ -z "${PLAUSIBLE_SCRIPT:-}" ] || [ "${URL_SCHEME:-https}" = "http" ]; then
+  sed -i '/PLAUSIBLE_SCRIPT_PLACEHOLDER/d' /tmp/index.html
+fi
 sed \
+  -e "s/URL_SCHEME_PLACEHOLDER/${URL_SCHEME:-https}/g" \
+  -e "s/URL_PORT_PLACEHOLDER/${URL_PORT:-}/g" \
   -e "s/DOMAIN_PLACEHOLDER/${DOMAIN}/g" \
   -e "s/AUTHOR_PLACEHOLDER/${AUTHOR}/g" \
   -e "s/LOCATION_PLACEHOLDER/${LOCATION}/g" \
@@ -9,7 +16,7 @@ sed \
   -e "s/SITE_NAME_PLACEHOLDER/${SITE_NAME}/g" \
   -e "s/TAGLINE_PLACEHOLDER/${TAGLINE}/g" \
   -e "s/PLAUSIBLE_SCRIPT_PLACEHOLDER/${PLAUSIBLE_SCRIPT}/g" \
-  /template/index.html > /usr/share/nginx/html/index.html
+  /tmp/index.html > /usr/share/nginx/html/index.html
 # nginx.conf needs DOMAIN too — some health checks (Zulip's) validate the
 # Host header strictly and reject anything but the real configured domain.
 # The health checks proxy through variables, so nginx needs an explicit DNS

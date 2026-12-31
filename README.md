@@ -11,15 +11,14 @@ You need Docker (or Podman), git and [uv](https://docs.astral.sh/uv/).
 ```bash
 git clone https://github.com/rajubhimani/homeserver.git && cd homeserver
 uv sync                                   # once
-cp .env.example .env                      # set DOMAIN and RUNTIME
-cp services/nextcloud/.env.example services/nextcloud/.env   # per service you start
+cp .env.example .env && chmod 600 .env    # set DATA_DIR, MEDIA_DIR and BACKUP_ROOT
 
-uv run homeserver.py dev up min           # infrastructure: proxy, tunnel, docs, landing page
-uv run homeserver.py dev up core          # always-on apps
-uv run homeserver.py dev up open-webui    # or any single service
-uv run homeserver.py dev logs open-webui
-uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
+uv run homeserver.py env nginx-plain landing vaultwarden   # writes their settings, passwords generated
+uv run homeserver.py prod up min          # the proxy and a page listing your apps: about 32 MB of memory
+uv run homeserver.py prod up vaultwarden  # then one app at a time
 ```
+
+Open `http://localhost`. No domain, account or internet connection is needed to use it (only to download the apps), and nothing is reachable from another device. `http://localhost/vaultwarden` or `http://localhost/passwords` opens Vaultwarden. To reach the server from anywhere later, see [Choose access](docs/03-access.md).
 
 `homeserver.py` is the only entrypoint (Python standard library only). The `Makefile` wraps it in short single-purpose commands (`make up-core`, `make up s=nextcloud`, `make host-firewall`, `make models-pull`). Every start and stop command, and what each does automatically: [docs/15-starting-services.md](docs/15-starting-services.md). `make setup` asks five questions (who, how you reach it, where data lives, what you want it to do, real email or not), writes every `.env` with passwords generated and starts your stack: [docs/18-guided-setup.md](docs/18-guided-setup.md). Follow the numbered guides in [setup.md](setup.md#setup-path) for the first install: data drive, Docker network, Cloudflare Tunnel or Tailscale, reverse proxy.
 
@@ -27,9 +26,9 @@ uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 
 | Tier | Contents | Start with |
 | --- | --- | --- |
-| min | proxy, Cloudflare tunnel, certificates, Portainer, docs site, landing page | `up min` |
+| min | proxy and landing page (plus the Cloudflare tunnel and certificates with `ACCESS=internet`) | `up min` |
 | core | Nextcloud, Immich, Jellyfin, Forgejo, Vaultwarden, Authentik, AdGuard Home, WireGuard and more | `up core` |
-| monitoring | ntfy, Uptime Kuma, Grafana/Prometheus/Loki, Dozzle | `up monitoring` |
+| monitoring | Beszel, Portainer, the docs site, ntfy, Uptime Kuma, Grafana/Prometheus/Loki, Dozzle | `up monitoring` |
 | daily | notes, bookmarks, inventory, code-server, Syncthing and similar | `up daily` |
 | browser | remote browsers behind one login | `up browser` |
 | office | PDF tools, tasks, calendar, newsletters, RSS, project tools | `up office` |
@@ -38,7 +37,8 @@ uv run homeserver.py prod up all          # prod binds ports to 127.0.0.1 only
 
 Tiers add up: `up core` also starts `min`. `up all` starts everything, and `down` snapshots running services before stopping them. [`services.json`](services.json) is the source of truth for tiers, categories and the landing page.
 
-- **Traffic:** Cloudflare terminates TLS and reaches the server through an outbound tunnel, so no inbound port is opened. nginx routes by hostname to containers on the `homeserver` Docker network.
+- **Access:** `ACCESS=local` (the example's value) keeps everything on this machine. `ACCESS=internet` uses your domain.
+- **Traffic (internet):** Cloudflare terminates TLS and reaches the server through an outbound tunnel, so no inbound port is opened. nginx routes by hostname to containers on the `homeserver` Docker network.
 - **Data:** everything persistent lives where the root `.env` says, each set by you (nothing is guessed): `DATA_DIR` holds `data/` for config and state and `cache/` for re-creatable files, `MEDIA_DIR` the irreplaceable media, `BACKUP_ROOT` the snapshots. Databases use named Docker volumes.
 - **Config:** all per-deployment settings live in each service's `.env`, with `.env.example` as the template. Nothing is hardcoded in compose files.
 - **Versions:** every component runs its project's LTS line, or the newest supported release where none exists.

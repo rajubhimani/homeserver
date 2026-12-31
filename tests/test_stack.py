@@ -152,7 +152,7 @@ def test_every_app_can_be_picked_in_setup():
     support = {c for f in FACTS.values() for c in f.comes_with}
     left_out = {"wg-easy", "nginx", "valkey", "firefly-importer", "browser"}  # VPN question, NPM standby, shared cache, rides along, virtual hub
     missing = [s["slug"] for s in SERVICES
-               if s.get("tier") not in (None, "min", "shared") and s["slug"] not in offered | support | left_out]
+               if s.get("tier") not in (None, "min", "expose", "shared") and s["slug"] not in offered | support | left_out]
     assert not missing, f"not offered by any goal in setup.json: {missing}"
 
 

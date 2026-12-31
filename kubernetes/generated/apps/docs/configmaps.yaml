@@ -11,11 +11,16 @@ data:
   services-docs-entrypoint-sh: |
     #!/bin/sh
     set -e
+    cp /template/index.html /tmp/index.html
+    # Analytics only when a script is set and the server is public: nothing on a local server calls out.
+    if [ -z "${PLAUSIBLE_SCRIPT:-}" ] || [ "${URL_SCHEME:-https}" = "http" ]; then
+      sed -i '/PLAUSIBLE_SCRIPT_PLACEHOLDER/d' /tmp/index.html
+    fi
     sed \
       -e "s/SITE_TITLE_PLACEHOLDER/${SITE_TITLE}/g" \
       -e "s/DOMAIN_PLACEHOLDER/${DOMAIN}/g" \
       -e "s/PLAUSIBLE_SCRIPT_PLACEHOLDER/${PLAUSIBLE_SCRIPT}/g" \
-      /template/index.html > /usr/share/nginx/html/index.html
+      /tmp/index.html > /usr/share/nginx/html/index.html
     exec nginx -g 'daemon off;'
   services-docs-index-html: |
     <!DOCTYPE html>
@@ -343,7 +348,7 @@ data:
 
     ```bash
     # Service tiers — MIN ⊂ CORE ⊂ ALL
-    uv run homeserver.py dev up min          # infrastructure only (beszel, cloudflared, acme, nginx-plain, landing, docs, portainer)
+    uv run homeserver.py dev up min          # proxy and landing page (plus cloudflared and acme with ACCESS=internet)
     uv run homeserver.py dev up core         # min + nextcloud
     uv run homeserver.py dev up all          # everything (core + all extra services)
 

@@ -25,14 +25,14 @@ uv run homeserver.py why clamav       # "comes with nextcloud"
 ## The five questions
 
 1. **Who will use it?** Pick a quick start (Just me, Family, Small company, Developer) or start empty. A quick start only ticks goals at question 4, and you can untick any of them. The number of people sets `HOMESERVER_USERS`, which sizes memory limits.
-2. **How will you reach it?** At home, from anywhere through your domain (Cloudflare Tunnel), privately by VPN (WireGuard), or a mix. It asks for your domain. If you don't reach the server through the domain, cloudflared leaves the base. The VPN choice sets `WG_TUNNEL`.
+2. **How will you reach it?** On this computer only (the default), from anywhere through your domain (Cloudflare Tunnel), privately by VPN (WireGuard), or a mix. This sets `ACCESS` ([03](03-access.md)). It asks for your domain only for the last two. If you don't reach the server through the domain, cloudflared leaves the base. The VPN choice sets `WG_TUNNEL`.
 3. **Where should data live?** `DATA_DIR`, `MEDIA_DIR` and `BACKUP_ROOT`. Nothing is guessed. Each folder must be a full path. It is created if you agree, checked for write access and free space, and you get a warning if backups sit on the same disk as the data.
 4. **What do you want it to do?** A checklist in everyday words (back up photos, keep notes, chat with a team…), from `setup.json`. When a goal has more than one app, you choose right there, with the lighter app listed first. Pick one or more (`1 2`): for notes, SilverBullet for quick lists and Trilium as a wiki can run side by side. Each goal shows the service it replaces ("Back up photos and videos from phones · instead of Google Photos", from `replaces` in `services.json`), and so does each choice. Next to each ticked goal, the list shows any support the app comes with.
 5. **Should apps send real email?** No (the default): Mailpit keeps every message on the server so you can still read password resets. Yes: no Mailpit. Each app's SMTP settings stay in its own `.env`, as written there (`SMTP_HOST=mailpit`), so **point them at your mail server yourself**. Until you do, their email goes nowhere. There is no shared mail-server setting yet.
 
 Then the plan is shown. Setup asks for the few values only you have (see below), and writes:
 
-- the root `.env`: `DOMAIN`, the three folders, `HOMESERVER_USERS`, `WG_TUNNEL` and `HOMESERVER_ENV=prod`. Other lines are kept.
+- the root `.env`: `ACCESS`, `DOMAIN` (when used), the three folders, `HOMESERVER_USERS`, `WG_TUNNEL` and `HOMESERVER_ENV=prod`. Other lines are kept.
 - `stack.toml`: your answers.
 - `services/<app>/.env` for the base, every app, its support and the shared databases it uses.
 
@@ -67,7 +67,7 @@ Shared databases (`shared_db`, `shared_cache`) work as before: started with the 
 
 The rules:
 
-- **The base comes first and is never stopped by these commands.** The base is the min tier, plus wg-easy while `WG_TUNNEL` is on, minus cloudflared when the server isn't reached through the domain.
+- **The base comes first and is never stopped by these commands.** The base is the min tier (the proxy and landing page, with the tunnel and certificates for `ACCESS=internet`), plus wg-easy while `WG_TUNNEL` is on, minus cloudflared when the server isn't reached through the domain.
 - **Needs resolve all the way down.** A loop or an unknown app stops the plan before anything starts.
 - **Stopping something another running app needs is refused**, and the message names that app. `--with-dependents` stops those apps too.
 - **Memory is shown before anything starts:** measured idle use (`idle_mb`, from each app's doc) and the compose limits, against this machine's RAM. A warning appears when idle use alone passes 80% of RAM.
