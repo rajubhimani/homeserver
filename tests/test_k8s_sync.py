@@ -1307,7 +1307,8 @@ def test_uptime_kuma_never_keeps_a_monitor_for_a_removed_container():
     assert not mr.should_create("clamav-watchdog") and mr.should_create("clamav")
 
 
-def test_nginx_plain_pods_need_no_url_scheme():
-    """The template's ${URL_SCHEME} is a Compose setting (ACCESS). Left in, nginx refuses to start in the pods."""
-    text = (REPO / "kubernetes/generated/apps/nginx-plain/configmaps.yaml").read_text()
-    assert "${URL_SCHEME}" not in text and "${URL_PORT}" not in text and "default https;" in text
+def test_nginx_plain_template_needs_no_access_setting():
+    """A variable the container doesn't have stays in the config as text and nginx refuses to start. The pods and
+    a proxy started before ACCESS existed have neither of these."""
+    text = (REPO / "services/nginx-plain/templates/default.conf.template").read_text()
+    assert "${URL_SCHEME}" not in text and "${URL_PORT}" not in text

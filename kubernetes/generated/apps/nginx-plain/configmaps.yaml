@@ -37,15 +37,16 @@ data:
         include /etc/nginx/shortcuts/*.map;
     }
 
-    # The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+    # What apps are told about the visitor's address. Read from the address itself, not from a setting, so a container
+    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) is plain http, and keeps its
+    # port, or an app's redirects would lose it; every other address is https with no port.
     map $host $visitor_scheme {
         default https;
+        ~(^|\.)localhost$ http;
     }
-
-    # The address the visitor used, for the Host header. Public addresses have no port; a local
-    # server on a port other than 80 needs it, or an app's redirects lose it.
-    map $host $visitor_host {
-        default "$host";
+    map $http_host $visitor_host {
+        default $host;
+        ~*^([a-z0-9-]+\.)*localhost:[0-9]+$ $http_host;
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
@@ -440,15 +441,16 @@ data:
         include /etc/nginx/shortcuts/*.map;
     }
 
-    # The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+    # What apps are told about the visitor's address. Read from the address itself, not from a setting, so a container
+    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) is plain http, and keeps its
+    # port, or an app's redirects would lose it; every other address is https with no port.
     map $host $visitor_scheme {
         default https;
+        ~(^|\.)localhost$ http;
     }
-
-    # The address the visitor used, for the Host header. Public addresses have no port; a local
-    # server on a port other than 80 needs it, or an app's redirects lose it.
-    map $host $visitor_host {
-        default "$host";
+    map $http_host $visitor_host {
+        default $host;
+        ~*^([a-z0-9-]+\.)*localhost:[0-9]+$ $http_host;
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
@@ -611,15 +613,16 @@ data:
         include /etc/nginx/shortcuts/*.map;
     }
 
-    # The scheme the visitor used, for X-Forwarded-Proto: https through the tunnel, http with ACCESS=local.
+    # What apps are told about the visitor's address. Read from the address itself, not from a setting, so a container
+    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) is plain http, and keeps its
+    # port, or an app's redirects would lose it; every other address is https with no port.
     map $host $visitor_scheme {
         default https;
+        ~(^|\.)localhost$ http;
     }
-
-    # The address the visitor used, for the Host header. Public addresses have no port; a local
-    # server on a port other than 80 needs it, or an app's redirects lose it.
-    map $host $visitor_host {
-        default "$host";
+    map $http_host $visitor_host {
+        default $host;
+        ~*^([a-z0-9-]+\.)*localhost:[0-9]+$ $http_host;
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at

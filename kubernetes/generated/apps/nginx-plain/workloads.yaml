@@ -23,7 +23,7 @@ spec:
         homeserver/service: nginx-plain
         app.kubernetes.io/name: browser-hub
       annotations:
-        homeserver/config-sha256: d9c28ffe4996a78e3a2c88c506825eb95d18e0090c019ac8263bd0f8d33c2859
+        homeserver/config-sha256: f782bb03a92f1d8545d7284d21fe100bb1f74fa1e249aced278c45b24bc79d82
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -109,7 +109,7 @@ spec:
         homeserver/service: nginx-plain
         app.kubernetes.io/name: company
       annotations:
-        homeserver/config-sha256: e535561554ddb7c8067cf44d41fe9d58ace94db4c414946450d28160775a7d3d
+        homeserver/config-sha256: d9d141652313b3175062efbe269e81ed06d7d4bf2982f7a5a7c0ef260d066ce7
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
@@ -195,7 +195,7 @@ spec:
         homeserver/service: nginx-plain
         app.kubernetes.io/name: nginx-plain
       annotations:
-        homeserver/config-sha256: af2559122058b32b0dc4b12e5770ed7cf982367f5a33a88df5c5269120a72913
+        homeserver/config-sha256: 798be677ccad49396c2921f3d5e18959939cf4053ef685cd5a566e9757d3f952
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false

@@ -10,9 +10,6 @@ services:
     env_file: .env
     environment:
       DOMAIN: ${DOMAIN}
-      # http with ACCESS=local, else https (homeserver.py sets it): what apps are told the visitor used
-      URL_SCHEME: ${URL_SCHEME:-https}
-      URL_PORT: ${URL_PORT:-}
     # nginx:alpine automatically processes templates/*.conf.template via envsubst
     # AND auto-runs every /docker-entrypoint.d/*.sh script, both on startup.
     volumes:
