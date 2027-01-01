@@ -126,11 +126,14 @@ import tarfile
 import tempfile
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
 import stack as stacklib
+import store as storelib
 
 # ── Paths & config ──────────────────────────────────────────────────
 
@@ -350,6 +353,11 @@ BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 RESET_BACKUP_RETENTION = int(_ROOT_ENV.get("RESET_BACKUP_RETENTION", "5"))
 # Every service's snapshots: <BACKUP_ROOT>/<service>/<timestamp>/, reset-backup-*, and _host/.
 BACKUP_ROOT = root_path(_ROOT_ENV, "BACKUP_ROOT")
+# The backup drive (optional): a folder on another disk with every app's encrypted, incremental copies, photos
+# included. `backups setup` sets both. Empty = not in use.
+BACKUP_STORE = root_path(_ROOT_ENV, "BACKUP_STORE")
+BACKUP_STORE_PASSWORD = _ROOT_ENV.get("BACKUP_STORE_PASSWORD", "").strip()
+STORE_WEB_SERVICE = "backrest"  # the web page that shows what is on it
 
 
 def missing_paths() -> list[str]:
@@ -801,6 +809,12 @@ class DockerBackend(ABC):
         Returns (success, stderr_text)."""
 
     @abstractmethod
+    def restic(self, args: list[str], mounts: list[storelib.Mount], password: str, on_line: Callable[[str], None] | None = None) -> tuple[int, bytes, str]:
+        """Run restic in a throwaway root container on the repository mounted at storelib.REPO_MOUNT. Root, so
+        files owned by an app's own uid are readable and get their owner back. on_line gets each output line as it
+        comes (progress of a long backup). Returns (exit code, stdout, stderr)."""
+
+    @abstractmethod
     def remove_dir(self, host_dir: Path) -> bool:
         """Delete host_dir entirely through a throwaway container running as
         root. Containers create files under service_data/data/<service> as
@@ -822,6 +836,8 @@ class DockerBackend(ABC):
 
 
 class SubprocessBackend(DockerBackend):
+    # run_restic is shared with the other backend: python-on-whales' run() can't separate the exit code, stdout as
+    # bytes and live lines.
     def _run(self, args: list[str], env: dict[str, str] | None = None, capture: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(
             [RUNTIME] + args, env=env,
@@ -1057,6 +1073,9 @@ class SubprocessBackend(DockerBackend):
         proc = subprocess.run(args, input="\n".join(members).encode(), capture_output=True)
         return proc.returncode == 0, (proc.stderr or b"").decode(errors="replace")
 
+    def restic(self, args, mounts, password, on_line=None):
+        return run_restic(args, mounts, password, on_line)
+
     def remove_dir(self, host_dir: Path) -> bool:
         host_dir = host_dir.resolve()
         if not host_dir.exists():
@@ -1071,6 +1090,30 @@ class SubprocessBackend(DockerBackend):
     def builder_prune(self) -> tuple[bool, str]:
         proc = self._run(["builder", "prune", "-a", "-f"])
         return proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+
+
+def run_restic(args: list[str], mounts: list[storelib.Mount], password: str,
+               on_line: Callable[[str], None] | None = None) -> tuple[int, bytes, str]:
+    cmd = [RUNTIME, "run", "--rm", "--network", "none", "--hostname", storelib.HOSTNAME,
+           "-e", "RESTIC_PASSWORD", "-e", f"RESTIC_REPOSITORY={storelib.REPO_MOUNT}", "-e", "RESTIC_PROGRESS_FPS=0.2",
+           "-v", f"{storelib.CACHE_VOLUME}:/root/.cache/restic"]
+    if RUNTIME == "podman":
+        cmd += ["--security-opt", "label=disable"]  # SELinux: the same reason as every compose.podman.yml
+    for m in mounts:
+        cmd += ["-v", m.arg()]
+    # '-e RESTIC_PASSWORD' without a value: taken from this process's environment, never visible in `ps`.
+    env = {**os.environ, "RESTIC_PASSWORD": password}
+    if on_line is None:
+        proc = subprocess.run([*cmd, storelib.IMAGE, *args], capture_output=True, env=env)
+        return proc.returncode, proc.stdout, (proc.stderr or b"").decode(errors="replace")
+    kept: list[bytes] = []
+    with tempfile.TemporaryFile() as err:  # not a pipe: a full one would block restic while we read its output
+        with subprocess.Popen([*cmd, storelib.IMAGE, *args], stdout=subprocess.PIPE, stderr=err, env=env) as live:
+            for raw in live.stdout:
+                kept = [*kept[-20:], raw]
+                on_line(raw.decode(errors="replace"))
+        err.seek(0)
+        return live.returncode, b"".join(kept), err.read().decode(errors="replace")
 
 
 class PythonOnWhalesBackend(DockerBackend):
@@ -1374,6 +1417,9 @@ class PythonOnWhalesBackend(DockerBackend):
         proc = subprocess.run(args, input="\n".join(members).encode(), capture_output=True)
         return proc.returncode == 0, (proc.stderr or b"").decode(errors="replace")
 
+    def restic(self, args, mounts, password, on_line=None):
+        return run_restic(args, mounts, password, on_line)
+
     def remove_dir(self, host_dir: Path) -> bool:
         host_dir = host_dir.resolve()
         if not host_dir.exists():
@@ -1603,6 +1649,9 @@ def compose_env(service: str) -> dict[str, str]:
     env["PROXY_PORT"] = PROXY_PORT
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
+    if service == STORE_WEB_SERVICE:  # no other app gets to see the key to every app's data
+        env["BACKUP_STORE"] = str(BACKUP_STORE or "")
+        env["BACKUP_STORE_PASSWORD"] = BACKUP_STORE_PASSWORD
     return env
 
 
@@ -2621,7 +2670,7 @@ def backup_host_config() -> bool:
     return True
 
 
-def restore_config_archive(archive: Path, overwrite: bool) -> bool:
+def restore_config_archive(archive: Path, overwrite: bool, *, hint: bool = True) -> bool:
     """Write a config archive's files back under CONFIG_ROOT. A missing file is written; one that matches is left
     alone; one that differs is kept (with a note) unless overwrite, which replaces it and keeps the old copy as
     <name>.pre-restore-<ts>. An archive with anything but plain files inside the repo is refused whole."""
@@ -2662,7 +2711,8 @@ def restore_config_archive(archive: Path, overwrite: bool) -> bool:
         part.replace(target)
         success(f"  restored {name}")
     if kept:
-        warn(f"  kept the current {', '.join(kept)}: differs from the snapshot's copy")
+        warn(f"  kept the current {', '.join(kept)}: differs from the saved copy")
+    if kept and hint:  # `backups restore` has no --with-config
         warn("  (to take the snapshot's copy, run the restore again with --with-config; the current one is kept as <name>.pre-restore-<ts>)")
     return True
 
@@ -2867,7 +2917,8 @@ PLACEHOLDER_TEXT = re.compile(r"your[_@-]|change[_-]?me|please[_-]change|replace
 # The examples' domains and addresses: a setup needs the user's real ones (DOMAIN=localhost on a local machine).
 EXAMPLE_TEXT = re.compile(r"yourdomain|example\.(?:com|org|net)\b", re.IGNORECASE)
 # Set by compose_env for every service; the shell value wins over the service's .env in Compose's interpolation.
-INJECTED_KEYS = frozenset({"DOMAIN", "DATA_DIR", "MEDIA_DIR", "HOMESERVER_SUBNET", "BROWSER_NET"})
+INJECTED_KEYS = frozenset({"DOMAIN", "DATA_DIR", "MEDIA_DIR", "HOMESERVER_SUBNET", "BROWSER_NET", "BACKUP_STORE",
+                           "BACKUP_STORE_PASSWORD"})
 _BOOL_WORDS = frozenset({"true", "false", "yes", "no", "on", "off", "1", "0"})
 _CONFIG_RESULTS: dict[str, bool] = {}  # service -> ready, so one run reports each service once
 _ROOT_CONFIG = "(root .env)"  # its key in _CONFIG_RESULTS
@@ -3443,6 +3494,9 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
         return False
 
     if not check_data_mounts(service):
+        return False
+    if service == STORE_WEB_SERVICE and (problem := store_problem()):
+        error(f"Not starting {service}: {problem}")
         return False
     ensure_wg_tunnel_ready(service, env)
 
@@ -4590,6 +4644,7 @@ def show_help() -> None:
     print("    python homeserver.py list up | list down                        list only running / only stopped services")
     print("    python homeserver.py status (or ps)                             list every service + every group (tier by tier, marking which are running)")
     print("    python homeserver.py fix-network [--yes]                        recreate any running container detached from the 'homeserver' network")
+    print("    python homeserver.py backups [setup|save|restore|list|check|password]   the backup drive: everything, photos included")
     print("    python homeserver.py restore-host-config [--from <dir>] [--snapshot <ts>] [--with-config]   put the root .env back from <BACKUP_ROOT>/_host/")
     print()
     print(f"  {BOLD}Environments:{RESET}")
@@ -5344,6 +5399,22 @@ def _check_folder(key: str, value: str) -> str | None:
     return None
 
 
+def _ask_one_folder(question: str) -> dict[str, str]:
+    """One folder for everything; the three path settings are made inside it."""
+    while True:
+        home = _ask(question, "~/homeserver-data").rstrip("/")
+        problem = _check_folder("DATA_DIR", home)
+        folders = {"DATA_DIR": home, "MEDIA_DIR": f"{home}/media", "BACKUP_ROOT": f"{home}/snapshots"}
+        if problem is None:
+            try:
+                for folder in folders.values():
+                    Path(os.path.expanduser(folder)).mkdir(parents=True, exist_ok=True)
+                return folders
+            except OSError as exc:
+                problem = f"can't be created ({exc.strerror})"
+        warn(f"{home} {problem}")
+
+
 def reach_env(stk: stacklib.Stack) -> dict[str, str]:
     """The root .env values that follow from who uses the server and how it is reached."""
     outside = {stacklib.Reach.DOMAIN, stacklib.Reach.VPN} & set(stk.reach)
@@ -5402,12 +5473,16 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
             break
         warn("a domain name like home.example.org")
     # 3. Folders
-    print(f"\n{BOLD}3 of 5  Where should data live?{RESET} Nothing is guessed: give each folder.")
+    print(f"\n{BOLD}3 of 5  Where should your data live?{RESET} One folder is enough; everything goes into it.")
     hints = {"DATA_DIR": "App data (databases, settings), best on an SSD", "MEDIA_DIR": "Photos, films and other big files",
              "BACKUP_ROOT": "Snapshots, best on another disk"}
+    given = {k: root.get(k, "") for k in PATH_KEYS}
+    split = any(given.values()) or _yes("Use a separate folder or drive for photos or snapshots?", default=False, assume_yes=False)
+    if not split:
+        given = _ask_one_folder("Folder")
     for key in PATH_KEYS:
         while True:
-            val = _ask(f"{hints[key]} ({key})", root.get(key, ""))
+            val = _ask(f"{hints[key]} ({key})", given[key]) if split else given[key]
             if not val:
                 warn(f"{key} is needed")
                 continue
@@ -5426,7 +5501,8 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
             break
     try:
         if os.stat(os.path.expanduser(root_set["BACKUP_ROOT"])).st_dev == os.stat(os.path.expanduser(root_set["DATA_DIR"])).st_dev:
-            warn("backups are on the same disk as the data: a disk failure takes both")
+            warn("snapshots are on the same disk as the data: they undo a mistake, but a disk failure takes both")
+            info("for that, connect a backup drive afterwards: make backups-setup")
     except OSError:
         pass
     # 4. Goals
@@ -5478,6 +5554,21 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     return new, root_set
 
 
+def setup_from_backup() -> int:
+    """A new machine with a backup drive: one folder question, then the drive's own settings and every app."""
+    have = load_env_file(BASE_DIR / ".env")
+    if not all(have.get(k) for k in PATH_KEYS):
+        folders = _ask_one_folder("Folder for your data on this computer")
+        set_root_env({k: v for k, v in folders.items() if not have.get(k)})
+    # Fresh processes: this one read the root .env before the folders, the drive and the old settings were in it.
+    me = [sys.executable, str(Path(__file__).resolve()), "backups"]
+    for step in (["setup"], ["restore-server"], ["restore", "all"]):
+        if rc := subprocess.run([*me, *step]).returncode:
+            error("stopped there; what is done stays done. Carry on with: make backups-restore s=all")
+            return rc
+    return 0
+
+
 def do_setup(argv: list[str]) -> int:
     """`setup [--answers stack.toml] [--yes] [--no-start]`: the guided first run. Answers five questions (or reads
     them from a file), shows the plan, writes the root .env keys, stack.toml and every app's .env, then starts."""
@@ -5498,6 +5589,8 @@ def do_setup(argv: list[str]) -> int:
         error("setup asks questions: run it in a terminal, or pass --answers stack.toml")
         return 1
     else:
+        if saved_stack() is None and _yes("Bring back apps from a backup drive?", default=False, assume_yes=False):
+            return setup_from_backup()
         stk, root_set = ask_setup(saved_stack(), catalog)
     apps = stacklib.stack_apps(stk, catalog)
     print()
@@ -5525,6 +5618,657 @@ def do_setup(argv: list[str]) -> int:
         info("Saved. Start any time with: uv run homeserver.py start")
         return 0
     return subprocess.run([sys.executable, str(Path(__file__).resolve()), "start", "--env", "prod"]).returncode
+
+
+# ── Backup drive: every app's copies on another disk (restic) ────────
+#
+# Next to the quick local snapshots that `down` takes: one encrypted, incremental store with everything an app
+# needs, photos included, that can bring it back on another machine. store.py knows restic; this part knows the apps.
+# Words the user sees: "backup drive" and "copy", never repository or snapshot id alone.
+
+LAST_STORE_RUN = ".last-backup-drive-run"  # in BACKUP_ROOT, touched by a complete `backups save all`
+
+
+@dataclass(frozen=True)
+class AppSources:
+    """What of one app goes into a copy."""
+    volumes: list[str]
+    folders: dict[str, Path]  # path setting -> folder on this machine
+    left_out: dict[str, str]  # path setting -> folder not copied (services.json "backup_skip")
+    shared_db: bool
+
+    @property
+    def has_data(self) -> bool:
+        return bool(self.volumes or self.folders or self.shared_db)
+
+
+def app_sources(service: str) -> AppSources:
+    """Volumes, data and media folders, and a database on a shared server. cache/ folders are regenerable and the
+    shared servers themselves hold other apps' data (each app's own copy has its database), so neither is copied."""
+    if service in SHARED_DB_SERVICES.values():
+        return AppSources([], {}, {}, False)
+    example = load_env_file(SERVICES_DIR / service / ".env.example")
+    skip = set(_entry(service).get("backup_skip", []))
+    folders: dict[str, Path] = {}
+    left_out: dict[str, str] = {}
+    for key in managed_path_keys(service):
+        if key in example and _env_path(service, example[key]).is_relative_to(LEGACY_DATA_DIR / "cache"):
+            continue
+        p = data_root_for(service) if key == "DATA_ROOT" else service_path(service, key)
+        if p is None or not p.is_dir():
+            continue
+        if key in skip:
+            left_out[key] = str(p)
+        elif not any(p == other or p.is_relative_to(other) for other in folders.values()):
+            folders[key] = p
+    creds = shared_db_creds(service)
+    if creds and BACKEND.container_status(creds["container"]) != "running":
+        # It can't be asked. Never "no database": an app whose server is off would look as if it had nothing to lose.
+        database = BACKEND.volume_exists(f"{creds['container']}_{creds['container']}-data")
+    else:
+        database = bool(creds) and shared_db_exists(service)
+    return AppSources(BACKEND.volumes_for_project(service), folders, left_out, database)
+
+
+def saved_services() -> list[str]:
+    """Every app set up on this machine (it has a .env or data), in start order."""
+    return [s["slug"] for s in _SERVICES_DATA["services"] if (SERVICES_DIR / s["slug"]).is_dir()
+            and ((SERVICES_DIR / s["slug"] / ".env").is_file() or app_sources(s["slug"]).has_data)]
+
+
+def store_repo() -> Path:
+    return BACKUP_STORE / "restic"
+
+
+def store_problem() -> str | None:
+    """Why the backup drive can't be used now, or None. Checked before every use: Docker would create a missing
+    folder, and the copies of an unplugged drive would land on the system disk."""
+    if BACKUP_STORE is None:
+        return "no backup drive set up yet: run 'homeserver.py backups setup'"
+    if not (store_repo() / "config").is_file():
+        return f"the backup drive isn't there ({BACKUP_STORE}): plug it in and open it once in your file manager"
+    if not BACKUP_STORE_PASSWORD:
+        return "BACKUP_STORE_PASSWORD is empty in the root .env: run 'homeserver.py backups setup' to enter it"
+    return None
+
+
+def store_run(args: list[str], mounts: list[storelib.Mount] | None = None,
+              on_line: Callable[[str], None] | None = None) -> tuple[int, bytes, str]:
+    repo = storelib.Mount(source=str(store_repo()), target=storelib.REPO_MOUNT, writable=True)
+    return BACKEND.restic([*args], [repo, *(mounts or [])], BACKUP_STORE_PASSWORD, on_line)
+
+
+def store_error(what: str, rc: int, err: str) -> None:
+    reason = {10: "nothing is set up in that folder", 11: "another backup is using the drive, try again when it is done",
+              12: "the backup password is wrong"}.get(rc) or (err.strip().splitlines() or [f"restic exit {rc}"])[-1][:300]
+    error(f"{what}: {reason}")
+
+
+def store_snapshots() -> list[storelib.Snapshot] | None:
+    rc, out, err = store_run(["snapshots", "--json", "--no-lock"])
+    if rc != 0:
+        store_error("couldn't read the backup drive", rc, err)
+        return None
+    return storelib.parse_snapshots(out)
+
+
+def _progress(service: str) -> Callable[[str], None] | None:
+    """A percentage on one line, in a terminal only."""
+    if not sys.stdout.isatty():
+        return None
+
+    def show(line: str) -> None:
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            return
+        if raw.get("message_type") == "status":
+            done = f"{raw.get('percent_done', 0) * 100:3.0f}%  {storelib.size_text(raw.get('bytes_done', 0))}"
+            print(f"\r  {service}: {done} of {storelib.size_text(raw.get('total_bytes', 0))}   ", end="", flush=True)
+        elif raw.get("message_type") == "summary":
+            print("\r" + " " * 70 + "\r", end="", flush=True)
+    return show
+
+
+def _source_mounts(service: str, src: AppSources, writable: bool = False) -> list[storelib.Mount]:
+    base = storelib.app_path(service)
+    return [*(storelib.Mount(source=v, target=f"{base}/volumes/{v}", writable=writable) for v in src.volumes),
+            *(storelib.Mount(source=str(p.resolve()), target=f"{base}/folders/{k}", writable=writable)
+              for k, p in src.folders.items())]
+
+
+def _write_meta(service: str, src: AppSources, meta: Path, running: bool) -> bool:
+    """The part of a copy that isn't on disk as it is: the manifest, the settings files and a shared database."""
+    files = host_config_files() if service == storelib.HOST_APP else service_config_files(service)
+    for rel in files:
+        dest = meta / "config" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        write_private(dest, (CONFIG_ROOT / rel).read_bytes())
+    if src.shared_db:
+        (meta / "database").mkdir()
+        if not dump_shared_db(service, meta / "database", "latest"):
+            return False
+    manifest = storelib.Manifest(service=service, running=running, volumes=tuple(src.volumes),
+                                 folders={k: str(p) for k, p in src.folders.items()}, left_out=src.left_out,
+                                 shared_db=src.shared_db)
+    write_private(meta / "manifest.json", manifest.to_json().encode())
+    return True
+
+
+def _store_backup(service: str, mounts: list[storelib.Mount], tags: tuple[str, ...]) -> dict | None:
+    """One restic backup. None unless it is complete: restic also keeps a copy with unreadable files (exit 3),
+    which must never pass for a good one, so that one is removed again."""
+    rc, out, err = store_run(storelib.backup_args(service, tags), mounts, _progress(service))
+    done = storelib.summary(out.decode(errors="replace"))
+    if rc == 0 and done.get("snapshot_id"):
+        return done
+    if storelib.TAG_EARLY in tags and rc == 3:
+        return done  # files change under a running app; the copy after it stopped is the one that counts
+    store_error(f"{service}: not saved", rc, err)
+    if done.get("snapshot_id"):
+        store_run(["forget", done["snapshot_id"]])
+    return None
+
+
+def save_app(service: str, env: str, tags: tuple[str, ...] = (), restart: bool = True) -> bool:
+    """Save one app to the backup drive. A running app is copied once while it runs, then stopped for a second,
+    short pass that only reads what changed meanwhile: files and database then match, and 150 GB of photos don't
+    mean hours offline. An app with settings but no data gets just those saved, without stopping it."""
+    src = AppSources([], {}, {}, False)
+    if service != storelib.HOST_APP:
+        if ext := shared_db_external(service):
+            warn(f"{service}: its database is on {ext} (DB_HOST), not in this copy: use that provider's backups")
+        # Started before looking: only a running server can say whether this app has a database on it.
+        if app_sources(service).has_data and not shared_db_ready(service, env, provision=False):
+            return False
+        src = app_sources(service)
+    was_running = src.has_data and service in get_running_services()
+    data = _source_mounts(service, src)
+    done = None
+    stopped = False
+    BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".backup-drive-", dir=BACKUP_ROOT) as tmp:  # mode 700: holds secrets
+        try:
+            if was_running:
+                info(f"{service}: copying while it runs...")
+                if data and _store_backup(service, data, (*tags, storelib.TAG_EARLY)) is None:
+                    return False  # a full or broken drive: no reason to stop the app
+                stopped = True
+                if not do_down(service, env, None, no_backup=True):
+                    return False
+            info(f"{service}: saving...")
+            meta = Path(tmp)
+            if _write_meta(service, src, meta, running=was_running):
+                mount = storelib.Mount(source=str(meta.resolve()), target=f"{storelib.app_path(service)}/meta")
+                done = _store_backup(service, [*data, mount], tags)
+        finally:
+            if stopped and restart and not do_up(service, env, None, check_config=False):
+                error(f"  {service} did not start again")
+                done = None
+    _tidy_store(service, thin=done is not None)
+    if done is None:
+        return False
+    success(f"{service}: saved ({storelib.size_text(done.get('total_bytes_processed', 0))},"
+            f" {storelib.size_text(done.get('data_added_packed', done.get('data_added', 0)))} new)")
+    for key, where in src.left_out.items():
+        warn(f"  not included: {where} ({key})")
+    return True
+
+
+def _tidy_store(service: str, thin: bool) -> None:
+    """Drop the helper copies made while the app ran, and thin out old saves. Old saves only after a good one."""
+    for snap in store_snapshots() or []:
+        if snap.app == service and not snap.restorable:
+            store_run(["forget", snap.id])
+    if thin:
+        rc, _, err = store_run(storelib.forget_args(service))
+        if rc != 0:
+            store_error(f"{service}: old copies not thinned out", rc, err)
+
+
+def save_apps(services: list[str], env: str, everything: bool) -> int:
+    failed = [s for s in services if not save_app(s, env)]
+    if not save_app(storelib.HOST_APP, env):
+        failed.append("the server's own settings")
+    release_shared_dbs(env)
+    if failed:
+        error(f"not saved: {', '.join(failed)}")
+        return 1
+    if everything:
+        store_run(["prune"])
+        (BACKUP_ROOT / LAST_STORE_RUN).touch()
+    success(f"Saved {len(services)} app(s) to the backup drive")
+    return 0
+
+
+# ── Bringing an app back ──
+
+def _meta_files(snapshot: str, service: str) -> dict[str, bytes] | None:
+    """A copy's meta folder, read into memory as a tar: no root-owned secrets left on this machine's disk."""
+    base = f"{storelib.app_path(service)}/meta"
+    rc, out, err = store_run(["dump", "--no-lock", "--archive", "tar", snapshot, base])
+    if rc != 0:
+        store_error(f"{service}: couldn't read its copy", rc, err)
+        return None
+    with tarfile.open(fileobj=io.BytesIO(out)) as tar:
+        prefix = base.lstrip("/") + "/"
+        return {m.name.lstrip("/").removeprefix(prefix): tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+
+
+def _localised_env(service: str, saved: bytes) -> bytes:
+    """The copy's .env with this machine's folders. Everything else must come from the copy: its passwords open its
+    database, and its version numbers match its data."""
+    text = saved.decode("utf-8")
+    values = {ln.partition("=")[0].strip(): env_value(ln.partition("=")[2]) for ln in text.splitlines()
+              if "=" in ln and not ln.lstrip().startswith("#")}
+    here = load_env_file(SERVICES_DIR / service / ".env")
+    example = load_env_file(SERVICES_DIR / service / ".env.example")
+    change = {}
+    for key in managed_path_keys(service):
+        if key not in values:
+            continue
+        if here.get(key):
+            change[key] = here[key]
+        elif values[key].startswith(("/", "~")) and not Path(os.path.expanduser(values[key])).parent.is_dir():
+            change[key] = example.get(key, "")  # the other machine's drive: back to the automatic folder
+    return storelib.set_env_values(text, change).encode("utf-8")
+
+
+def _restore_settings(service: str, meta: dict[str, bytes], overwrite: bool) -> bool:
+    env_name = f"services/{service}/.env"
+    entries = [(name.removeprefix("config/"), data) for name, data in sorted(meta.items()) if name.startswith("config/")]
+    entries = [(n, _localised_env(service, d) if n == env_name else d) for n, d in entries]
+    if not entries:
+        return True
+    with tempfile.TemporaryDirectory(prefix=".backup-drive-", dir=BACKUP_ROOT) as tmp:
+        archive = Path(tmp) / "config.tar.gz"
+        return _write_tar(entries, archive) and restore_config_archive(archive, overwrite=overwrite, hint=False)
+
+
+def restore_app(service: str, env: str, snap: storelib.Snapshot, start: bool | None = None) -> bool:
+    """Put one app back from a copy: settings, volumes, folders, database. What is there now is saved first (tagged
+    before-restore). start: None = as it was, here or when it was saved."""
+    meta = _meta_files(snap.id, service)
+    if meta is None:
+        return False
+    try:
+        manifest = storelib.manifest_from_json(meta.get("manifest.json", b""))
+    except storelib.StoreError as exc:
+        error(f"{service}: {exc}")
+        return False
+    if not (SERVICES_DIR / service).is_dir():
+        error(f"{service}: this version of homeserver has no such app")
+        return False
+    was_running = service in get_running_services()
+    if app_sources(service).has_data:
+        info(f"{service}: saving what is there now first...")
+        if not save_app(service, env, tags=(storelib.TAG_BEFORE_RESTORE,), restart=False):
+            error(f"{service}: nothing restored, because what is there now couldn't be saved")
+            if was_running:
+                do_up(service, env, None, check_config=False)
+            return False
+    if was_running and service in get_running_services() and not do_down(service, env, None, no_backup=True):
+        return False  # settings only: save_app had no reason to stop it
+
+    info(f"{service}: restoring the copy from {snap.time.astimezone():%d %b %Y %H:%M}...")
+    BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
+    # Without data in the copy, settings already here win: a shared server's .env must keep matching its own volume.
+    has_data = bool(manifest.volumes or manifest.folders or manifest.shared_db)
+    if not _restore_settings(service, meta, overwrite=has_data):
+        return False
+    folders: dict[str, Path] = {}
+    for key in manifest.folders:
+        p = data_root_for(service) if key == "DATA_ROOT" else service_path(service, key)
+        if p is None:
+            error(f"{service}: {key} is not set in its .env, so its files have nowhere to go")
+            return False
+        p.mkdir(parents=True, exist_ok=True)
+        folders[key] = p
+    if not check_data_mounts(service):
+        return False
+    for v in manifest.volumes:
+        if not BACKEND.volume_exists(v):
+            BACKEND.volume_create(v)
+    target = AppSources(list(manifest.volumes), folders, {}, manifest.shared_db)
+    if mounts := _source_mounts(service, target, writable=True):
+        rc, _, err = store_run(storelib.restore_args(snap.id, service), mounts)
+        if rc != 0:
+            store_error(f"{service}: restore incomplete, not starting it", rc, err)
+            return False
+    if manifest.shared_db and not _restore_shared_database(service, env, meta):
+        return False
+    success(f"{service}: restored")
+    for key, where in manifest.left_out.items():
+        warn(f"  was never in the copy: {where} ({key})")
+    if start if start is not None else (was_running or manifest.running):
+        return do_up(service, env, None)
+    info(f"  start it with: uv run homeserver.py {env} up {service}")
+    return True
+
+
+def _restore_shared_database(service: str, env: str, meta: dict[str, bytes]) -> bool:
+    if not shared_db_ready(service, env):
+        return False
+    with tempfile.TemporaryDirectory(prefix=".backup-drive-", dir=BACKUP_ROOT) as tmp:
+        for name, data in meta.items():
+            if name.startswith("database/"):
+                write_private(Path(tmp) / Path(name).name, data)
+        return restore_shared_db(service, Path(tmp))
+
+
+# ── The commands ──
+
+def _need_store() -> bool:
+    if problem := store_problem():
+        error(problem)
+        return False
+    return True
+
+
+def backups_status(argv: list[str]) -> int:
+    """Every app, when it was last saved, and whether everything is safe to lose."""
+    if not _need_store():
+        return 1
+    snaps = store_snapshots()
+    if snaps is None:
+        return 1
+    now = datetime.now(UTC)
+    print(f"\n{BOLD}Backup drive{RESET}: {BACKUP_STORE}  ({storelib.size_text(shutil.disk_usage(BACKUP_STORE).free)} free)\n")
+    print(f"  {'App':<22} {'Last saved':<18} {'Size':>9}  {'Copies':>6}")
+    missing, old, skipped = [], [], []
+    here = saved_services()
+    for service in [*here, *sorted({s.app for s in snaps} - set(here) - {storelib.HOST_APP})]:
+        src = app_sources(service) if service in here else None
+        last = storelib.newest(snaps, service)
+        copies = sum(1 for s in snaps if s.app == service and s.restorable)
+        if src is not None and not src.has_data:
+            continue  # settings only: saved too, but nothing a user would look for
+        skipped += [f"{service}: {where}" for where in (src.left_out.values() if src else ())]
+        if last is None:
+            missing.append(service)
+            print(f"  {service:<22} {RED}{'never':<18}{RESET} {'-':>9}  {0:>6}")
+            continue
+        if src is not None and now - last.time > timedelta(days=1):
+            old.append(service)
+        colour = YELLOW if src is not None and now - last.time > storelib.STALE_AFTER else ""
+        note = "" if src is not None else "  (not on this machine)"
+        print(f"  {service:<22} {colour}{storelib.age_text(last.time, now):<18}{RESET} {storelib.size_text(last.size):>9}  {copies:>6}{note}")
+    print()
+    if missing or old:
+        if missing:
+            warn(f"never saved: {', '.join(missing)}")
+        if old:
+            warn(f"not saved in the last 24 hours: {', '.join(old)}")
+        warn("Not ready for a reset. Save everything first: make backups-save")
+    else:
+        success("Every app was saved in the last 24 hours.")
+        info("Before a reset, also check: you have the backup password on paper (make backups-password), and your own files"
+             " (Documents, Downloads, ...) are copied. They are not part of this.")
+    for line in skipped:
+        warn(f"not in the backup: {line}")
+    print("\n  make backups-save [s=<app>]   make backups-restore s=<app>   make backups-check   make backups-list s=<app>\n")
+    return 0
+
+
+def backups_list(argv: list[str]) -> int:
+    if not argv or not _need_store():
+        if not argv:
+            error("usage: homeserver.py backups list <app>")
+        return 1
+    snaps = store_snapshots()
+    if snaps is None:
+        return 1
+    mine = [s for s in snaps if s.app == argv[0] and s.restorable]
+    for s in mine:
+        note = "  (what a restore replaced)" if storelib.TAG_BEFORE_RESTORE in s.tags else ""
+        print(f"  {s.id[:8]}  {s.time.astimezone():%Y-%m-%d %H:%M}  {storelib.size_text(s.size):>9}{note}")
+    if not mine:
+        warn(f"no copies of {argv[0]}")
+    return 0 if mine else 1
+
+
+def backups_save(argv: list[str]) -> int:
+    global NO_WG_START
+    names, env, _, _ = _parse_flags(argv)
+    everything = not names or names == ["all"]
+    unknown = [] if everything else [n for n in names if not is_valid_service(n)]
+    if unknown:
+        error(f"no such app: {', '.join(unknown)}")
+        return 1
+    if not _need_store():
+        return 1
+    NO_WG_START = True  # restarting an app must never start the VPN as a side effect
+    ensure_network()
+    store_run(["unlock"])  # only locks of runs that died
+    return save_apps(saved_services() if everything else names, env, everything)
+
+
+def backups_restore(argv: list[str]) -> int:
+    global NO_WG_START
+    date = argv[argv.index("--date") + 1] if "--date" in argv[:-1] else None
+    if date is not None:
+        i = argv.index("--date")
+        argv = argv[:i] + argv[i + 2:]
+    names, env, assume_yes, _ = _parse_flags(argv)
+    if not names:
+        error("usage: homeserver.py backups restore <app ...|all> [--date 2026-12-31 | --date <id>] [--yes]")
+        return 1
+    if not _need_store():
+        return 1
+    snaps = store_snapshots()
+    if snaps is None:
+        return 1
+    if names == ["all"]:
+        names = [s["slug"] for s in _SERVICES_DATA["services"] if storelib.newest(snaps, s["slug"])]
+    elif unknown := [n for n in names if not is_valid_service(n)]:
+        error(f"no such app: {', '.join(unknown)}")
+        return 1
+    # On a new machine, the shared servers' own settings come first: their apps log in to them.
+    servers = {d for n in names for d in shared_dependencies(n)[0]}
+    first = [d for d in sorted(servers) if d in names or not (SERVICES_DIR / d / ".env").is_file()]
+    names = [*(d for d in first if storelib.newest(snaps, d)), *(n for n in names if n not in first)]
+    picks = {n: storelib.find(snaps, n, date) if date and n not in servers else storelib.newest(snaps, n) for n in names}
+    if gone := [n for n, s in picks.items() if s is None]:
+        error(f"no copy of {', '.join(gone)}" + (f" for {date}" if date else "") + " (see: homeserver.py backups list <app>)")
+        return 1
+    print(f"\n{BOLD}This puts back:{RESET}")
+    for n, s in picks.items():
+        print(f"  {n:<22} as it was on {s.time.astimezone():%d %b %Y %H:%M}  ({storelib.size_text(s.size)})")
+    print("What these apps hold now is replaced (and saved to the backup drive first).\n")
+    if not assume_yes:
+        if not sys.stdin.isatty():
+            error("pass --yes to confirm when not running in a terminal")
+            return 1
+        if not _yes("Go ahead?", default=False, assume_yes=False):
+            info("Cancelled: nothing changed")
+            return 0
+    NO_WG_START = True
+    ensure_network()
+    failed = [n for n, s in picks.items() if not restore_app(n, env, s)]
+    release_shared_dbs(env)
+    if failed:
+        error(f"not restored: {', '.join(failed)}")
+        return 1
+    success(f"Restored {len(picks)} app(s)")
+    return 0
+
+
+# Root .env keys that describe this machine, not the server: never taken from a backup.
+MACHINE_KEYS = (*PATH_KEYS, "BACKUP_STORE", "BACKUP_STORE_PASSWORD", "RUNTIME", "DOCKER_SOCKET", "DOCKER_BACKEND")
+
+
+def backups_restore_server(argv: list[str]) -> int:
+    """The server's own settings from the backup drive, for a new machine: domain, users, access and the chosen apps
+    (stack.toml). This machine's folders and runtime stay. Files that already exist here are kept, except .env,
+    where the values are merged and the old file is kept as .env.pre-restore-<ts>."""
+    if not _need_store():
+        return 1
+    snap = storelib.newest(store_snapshots() or [], storelib.HOST_APP)
+    meta = _meta_files(snap.id, storelib.HOST_APP) if snap else None
+    if meta is None:
+        warn("the backup drive has no server settings: keeping this machine's")
+        return 0
+    here = load_env_file(BASE_DIR / ".env")
+    files = [(name.removeprefix("config/"), data) for name, data in sorted(meta.items()) if name.startswith("config/")]
+    root = next((data for name, data in files if name == ".env"), None)
+    with tempfile.TemporaryDirectory(prefix=".backup-drive-", dir=BACKUP_ROOT) as tmp:
+        others = Path(tmp) / "others.tar.gz"
+        rest = [(n, d) for n, d in files if n != ".env"]
+        if rest and not (_write_tar(rest, others) and restore_config_archive(others, overwrite=False, hint=False)):
+            return 1
+        if root is not None:
+            text = storelib.set_env_values(root.decode("utf-8"), {k: here.get(k, "") for k in MACHINE_KEYS if k in here})
+            merged = Path(tmp) / "env.tar.gz"
+            if not (_write_tar([(".env", text.encode("utf-8"))], merged) and restore_config_archive(merged, overwrite=True)):
+                return 1
+            set_root_env({k: here[k] for k in MACHINE_KEYS if here.get(k)})  # a key the old file didn't have yet
+    success("server settings restored")
+    return 0
+
+
+def backups_check(argv: list[str]) -> int:
+    """Read the copies back. 5% of the data, a different random part each time; --full reads all of it."""
+    if not _need_store():
+        return 1
+    full = "--full" in argv
+    info("Reading every saved byte back (this takes as long as the drive needs)..." if full else
+         "Checking the backup drive and reading a random 5% of it back...")
+    rc, _, err = store_run(["check", "--read-data" if full else "--read-data-subset=5%"])
+    if rc != 0:
+        store_error("the backup drive has a problem", rc, err)
+        error("make a new backup on another drive before you trust this one")
+        return 1
+    success("No errors found" + ("" if full else " (everything: homeserver.py backups check --full)"))
+    return 0
+
+
+def backups_password(argv: list[str]) -> int:
+    if not BACKUP_STORE_PASSWORD:
+        error("no backup password set: run 'homeserver.py backups setup'")
+        return 1
+    print(f"\n  Backup password:  {BOLD}{BACKUP_STORE_PASSWORD}{RESET}\n")
+    print("  Write it on paper and keep it away from this computer. Without it nobody can open the backups,\n"
+          "  and if it is only in Vaultwarden you can't get at it after a reset.\n")
+    return 0
+
+
+STORE_README = """This folder holds the backups of a homeserver (https://restic.net, encrypted).
+
+To bring everything back on a new computer:
+  1. Install Docker, download the homeserver project and open a terminal in its folder.
+  2. Run:  make setup
+     Answer yes to "Bring back apps from a backup drive?" and choose this folder.
+  3. Type the backup password you wrote on paper. It is not stored here.
+
+Without the homeserver project, restic alone opens it too:
+  restic -r <this folder>/restic snapshots
+  restic -r <this folder>/restic restore latest --tag app:immich --target <an empty folder>
+
+Don't change or delete files in the "restic" folder by hand.
+"""
+
+
+def choose_store_folder() -> Path | None:
+    """Ask for the drive. A folder on another disk than the data: the same disk is refused unless insisted on."""
+    mounts = Path("/proc/mounts")
+    drives = storelib.external_drives(mounts.read_text(encoding="utf-8")) if mounts.is_file() else []
+    print(f"\n{BOLD}Where should the backups go?{RESET} A USB drive or another disk is best.")
+    for i, d in enumerate(drives, 1):
+        print(f"  ({i}) {d}  ({storelib.size_text(shutil.disk_usage(d).free)} free)")
+    while True:
+        reply = _ask("Pick a number, or type a folder" if drives else "Folder")
+        if not reply:
+            return None
+        pick = _pick_numbers(reply, len(drives)) if reply.isdigit() else []
+        folder = Path(drives[pick[0] - 1]) / "homeserver-backups" if pick else Path(os.path.expanduser(reply))
+        if not folder.is_absolute():
+            warn("use a full path (starting with / or ~)")
+            continue
+        parent = folder if folder.exists() else folder.parent
+        if not parent.is_dir() or not os.access(parent, os.W_OK):
+            warn(f"{parent} doesn't exist or can't be written to")
+            continue
+        if DATA_DIR and DATA_DIR.exists() and os.stat(parent).st_dev == os.stat(DATA_DIR).st_dev:
+            warn("that is the same disk as your data: if it breaks or is erased, the backups go with it")
+            if not _yes("Use it anyway?", default=False, assume_yes=False):
+                continue
+        return folder
+
+
+def _use_store(folder: Path, password: str) -> None:
+    global BACKUP_STORE, BACKUP_STORE_PASSWORD
+    BACKUP_STORE, BACKUP_STORE_PASSWORD = folder, password
+
+
+def backups_setup(argv: list[str]) -> int:
+    """`backups setup [--folder <path>]`: pick the drive, make (or enter) the password, save it in the root .env."""
+    import getpass
+    if not sys.stdin.isatty():
+        error("backups setup asks questions: run it in a terminal")
+        return 1
+    folder = Path(os.path.expanduser(argv[argv.index("--folder") + 1])) if "--folder" in argv[:-1] else choose_store_folder()
+    if folder is None:
+        info("Cancelled: nothing changed")
+        return 1
+    if (folder / "restic" / "config").is_file():
+        info(f"Found existing backups in {folder}")
+        for _ in range(3):
+            _use_store(folder, getpass.getpass("Backup password (not shown): ").strip())
+            rc, _, err = store_run(["cat", "config", "--no-lock"]) if BACKUP_STORE_PASSWORD else (12, b"", "")
+            if rc == 0:
+                break
+            store_error("couldn't open it", rc, err)
+        else:
+            return 1
+    else:
+        password = storelib.new_password()
+        print(f"\n  Your backup password:  {BOLD}{password}{RESET}\n")
+        print("  Write it on paper now. Without it nobody can open the backups, you included.")
+        while _ask("To check your note, type the last group of four") != password[-4:]:
+            warn("that doesn't match: look at the password above")
+        (folder / "restic").mkdir(parents=True, exist_ok=True)
+        _use_store(folder, password)
+        rc, _, err = store_run(["init"])
+        if rc != 0:
+            store_error("couldn't set up the drive", rc, err)
+            return 1
+        (folder / "READ-ME-FIRST.txt").write_text(STORE_README, encoding="utf-8")
+    set_root_env({"BACKUP_STORE": str(folder), "BACKUP_STORE_PASSWORD": BACKUP_STORE_PASSWORD})
+    success(f"Backup drive ready: {folder}")
+    info("Every night by itself: make host-nightly-backup    Now: make backups-save")
+    return 0
+
+
+def backups_nightly(argv: list[str]) -> int:
+    """What the 03:00 timer runs. To the backup drive when it is there; otherwise the local snapshots, and an error
+    (the timer alerts on it) once the drive has been away too long."""
+    if BACKUP_STORE is not None and store_problem() is None:
+        return backups_save(["all", *argv])
+    rc = subprocess.run([sys.executable, str(Path(__file__).resolve()), HOMESERVER_ENV_DEFAULT, "backup", "running",
+                         "--no-wg"]).returncode
+    if BACKUP_STORE is None:
+        return rc
+    marker = BACKUP_ROOT / LAST_STORE_RUN
+    last = datetime.fromtimestamp(marker.stat().st_mtime, UTC) if marker.is_file() else None
+    if last and datetime.now(UTC) - last <= storelib.STALE_AFTER:
+        warn(f"{store_problem()} (last full backup: {storelib.age_text(last, datetime.now(UTC))})")
+        return rc
+    error(f"{store_problem()}. Last full backup: {storelib.age_text(last, datetime.now(UTC)) if last else 'never'}")
+    return 1
+
+
+def do_backups(argv: list[str]) -> int:
+    commands = {"status": backups_status, "setup": backups_setup, "save": backups_save, "restore": backups_restore, "restore-server": backups_restore_server,
+                "list": backups_list, "check": backups_check, "password": backups_password, "nightly": backups_nightly}
+    name = argv[0] if argv else "status"
+    if name not in commands:
+        error(f"backups: no '{name}'. Use one of: {', '.join(commands)}")
+        return 1
+    try:
+        return commands[name](argv[1:])
+    except stacklib.StackError as exc:  # an unknown option
+        error(str(exc))
+        return 1
 
 
 def show_stack_status(running: set[str]) -> None:
@@ -5591,6 +6335,9 @@ def main() -> int:
         if not paths_ready():
             return 1
         return do_archive(argv[1])
+
+    if argv and argv[0] == "backups":
+        return do_backups(argv[1:]) if paths_ready() else 1
 
     if argv and argv[0] == "paths":
         return do_paths(argv[1:])

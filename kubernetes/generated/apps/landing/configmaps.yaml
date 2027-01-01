@@ -71,6 +71,20 @@ data:
           "idle_mb": 38
         },
         {
+          "slug": "backrest",
+          "tier": "manual",
+          "name": "Backrest",
+          "category": "system",
+          "icon": "green",
+          "svg": "<path d=\"M3 6 L9 3 L15 6 L15 12 L9 15 L3 12 Z\" stroke=\"#1E7A2E\" stroke-width=\"1.4\" stroke-linejoin=\"round\"/> <path d=\"M9 6.5 L9 11 M7 9.2 L9 11.2 L11 9.2\" stroke=\"#1E7A2E\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+          "desc": "See every backup of your apps in the browser, look inside any day and download single files.",
+          "replaces": "Apple Time Machine",
+          "backup_skip": [
+            "DATA_ROOT"
+          ],
+          "idle_mb": 57
+        },
+        {
           "slug": "docs",
           "tier": "monitoring",
           "name": "Docsify",
@@ -325,6 +339,9 @@ data:
           "per_user_memory": {
             "jellyfin": "48M"
           },
+          "backup_skip": [
+            "MEDIA_ROOT"
+          ],
           "idle_mb": 65
         },
         {
@@ -2874,6 +2891,13 @@ data:
 
         location /health/portainer {
             set $upstream http://portainerUPSTREAM_SUFFIX_PLACEHOLDER:9000;
+            proxy_pass $upstream/;
+            proxy_connect_timeout 3s;
+            proxy_read_timeout 5s;
+        }
+
+        location /health/backrest {
+            set $upstream http://backrestUPSTREAM_SUFFIX_PLACEHOLDER:9898;
             proxy_pass $upstream/;
             proxy_connect_timeout 3s;
             proxy_read_timeout 5s;

@@ -1,0 +1,47 @@
+# The web page for the backup drive: browse every saved copy, download single files. Saving and restoring whole
+# apps is homeserver.py's job (`backups ...`), so this only ever reads: the drive is mounted read-only.
+services:
+  backrest:
+    image: ghcr.io/garethgeorge/backrest:v1.15.1
+    container_name: backrest
+    deploy:
+      resources:
+        limits:
+          memory: 512M  # idle ~57 MB; restic reads the drive's index into memory while someone browses
+    restart: unless-stopped
+    entrypoint: ["/sbin/tini", "--", "/bin/bash", "/start.sh"]
+    environment:
+      BACKREST_PORT: 0.0.0.0:9898
+      BACKREST_CONFIG: /config/config.json
+      BACKREST_DATA: /data
+      XDG_CACHE_HOME: /cache
+      TZ: ${TZ}
+      BACKREST_USER: ${BACKREST_USER}
+      BACKREST_PASSWORD: ${BACKREST_PASSWORD}
+      BACKUP_STORE_PASSWORD: ${BACKUP_STORE_PASSWORD}
+    volumes:
+      - ./start.sh:/start.sh:ro
+      - ${DATA_ROOT}/config:/config
+      - ${DATA_ROOT}/data:/data
+      - ${DATA_ROOT}/cache:/cache
+      # Long form on purpose: the short one creates a missing folder, so an unplugged drive would look like an
+      # empty one. This way the container doesn't start until the drive is back.
+      - type: bind
+        source: ${BACKUP_STORE}/restic
+        target: /repo
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:9898/ || exit 1"]
+      interval: 60s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 2s
+    networks:
+      - homeserver
+
+networks:
+  homeserver:
+    external: true

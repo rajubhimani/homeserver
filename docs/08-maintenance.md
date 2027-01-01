@@ -529,9 +529,42 @@ After reimporting, open Docker Desktop → **Settings → Resources → Advanced
 
 ---
 
+## Backup drive
+
+Every app on another disk, encrypted, ready to come back on any computer. It works like git: the first backup copies everything, later ones add only what changed, and you can go back to any saved day. It uses [restic](https://restic.net).
+
+| You want to | Command |
+| --- | --- |
+| Choose the drive and make the password (once) | `make backups-setup` |
+| Save everything now / one app | `make backups-save` / `make backups-save s=immich` |
+| See what is saved, and whether a reset is safe | `make backups` |
+| Bring an app back | `make backups-restore s=immich` |
+| ... as it was on a day | `make backups-list s=immich`, then `make backups-restore s=immich DATE=2026-12-31` |
+| Check the drive for damage | `make backups-check` (all data: `ARGS=--full`) |
+| See it in the browser | [Backrest](services/backrest.md) |
+| Every night by itself | `make host-nightly-backup` |
+
+**Write the password on paper.** Nobody can open the backups without it. Keeping it only in Vaultwarden doesn't help after a reset: Vaultwarden is in the backup.
+
+**A new computer:** install Docker, download this project, run `make setup` and answer yes to "Bring back apps from a backup drive?". It asks for a data folder, the drive and the password, then brings back the settings and every app.
+
+**What is saved:** volumes, data folders, photos and files, databases, each app's `.env` and the root `.env`. Stopped apps are saved too. **Not saved:** Jellyfin's film folder (too big, and usually replaceable; `backup_skip` in `services.json`), rebuildable caches, a database at a cloud provider, and your personal files outside homeserver. `make backups` lists the folders it leaves out.
+
+**How long an app is offline.** A running app is copied once while it runs, then stopped for a second pass that reads only what changed, so its files and database match. Then it starts again.
+
+**How long copies are kept:** the last 3, one per day for 7 days, per week for 4 weeks, per month for 6 months.
+
+**Restoring replaces what the app holds now.** That is saved to the drive first (marked "what a restore replaced" in the list). If that save fails, nothing is restored.
+
+**When the drive isn't plugged in,** backups stop with a message and write nothing. The nightly run makes the local snapshots below instead, and alerts once the last full backup is more than 3 days old.
+
+**How it differs from the snapshots below:** those are quick copies on this computer that `down` makes by itself, without photos. They undo a mistake. The backup drive is for a broken disk, a reset or a move.
+
+**Without this project,** restic opens the drive by itself; `READ-ME-FIRST.txt` on the drive says how.
+
 ## Nightly backup
 
-`sudo bash docker/host-boot-safety.sh` (item 7) installs `homeserver-nightly-backup.timer`: **every night at 03:00** it runs `homeserver.py prod backup running --no-wg`, which stops each running service for a few seconds, snapshots it into `<BACKUP_ROOT>/<service>/<timestamp>/` (`BACKUP_ROOT` from the root `.env`) (the newest `BACKUP_RETENTION`, 5, are kept) and starts it again. A full run is a couple of GB. A night the machine was off runs at the next boot (`Persistent=true`). A failure sends an ntfy alert (same path as the mount watch) and is in the journal.
+`sudo bash docker/host-boot-safety.sh` (item 7) installs `homeserver-nightly-backup.timer`: **every night at 03:00** it runs `homeserver.py backups nightly`. With a [backup drive](#backup-drive) plugged in, that saves every app to it. Otherwise it runs `homeserver.py prod backup running --no-wg`, which stops each running service for a few seconds, snapshots it into `<BACKUP_ROOT>/<service>/<timestamp>/` (`BACKUP_ROOT` from the root `.env`) (the newest `BACKUP_RETENTION`, 5, are kept) and starts it again. A full run is a couple of GB. A night the machine was off runs at the next boot (`Persistent=true`). A failure sends an ntfy alert (same path as the mount watch) and is in the journal.
 
 **A failed snapshot.** If any part of a snapshot fails (a volume, the data folder or the database dump), the command exits non-zero, which triggers that alert. The folder is renamed `<service>/failed-<timestamp>/` so you can look at it, and `restore`, `reset` and the automatic restore never use it. No older snapshot is pruned that night, so a run of bad nights can't push out the good ones. Delete `failed-*` folders by hand once you know why. Each archive is written as `<name>.part`, checked with `gzip -t` and only then given its real name, so a file with a real name is always complete. `restore` and `migrate` stop if their safety snapshot of the running service fails, and leave it running as it was.
 

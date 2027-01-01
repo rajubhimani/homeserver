@@ -52,6 +52,7 @@ links — hover (or tap-and-hold on mobile) any name for what it does and what i
 [Uptime Kuma](docs/services/uptime-kuma.md "Monitor all your services and get alerted when something goes down. Self-hosted uptime tracking. Replaces: Pingdom.") ·
 [Beszel](docs/services/beszel.md "Lightweight server monitoring. CPU, memory, disk, and Docker container stats with alerts. Replaces: Netdata / Datadog.") ·
 [Observability](docs/services/observability.md "Dashboards showing how healthy and busy every service in this stack is — CPU, memory, and searchable logs in one place, powered by Grafana. Replaces: Datadog / Grafana Cloud.") ·
+[Backrest](docs/services/backrest.md "See every backup of your apps in the browser, look inside any day and download single files. Replaces: Apple Time Machine.") ·
 [Portainer](docs/services/portainer.md "Docker container management UI. Inspect, start/stop, and manage all containers from the browser.") ·
 [Dockge](docs/services/dockge.md "Fancy Docker Compose stack manager. Deploy and manage stacks via a clean web UI.") ·
 [Dozzle](docs/services/dozzle.md "Real-time Docker container log viewer in the browser. Quickly tail logs from any running container.") ·
@@ -234,6 +235,7 @@ uv run homeserver.py prod up all
     ├── chrome/
     ├── edge/
     ├── vivaldi/
+    ├── backrest/
     ├── portainer/
     ├── paperless/
     ├── stirling-pdf/

@@ -39,6 +39,8 @@ Optional: on a single disk, skip this step. Otherwise format and mount the drive
 
 ## 3. Repo setup
 
+> **The short way:** `make setup` asks a few questions, writes every setting and starts your apps. With a backup drive from another computer, it brings everything back instead ([guided setup](docs/18-guided-setup.md)). The steps below are the same by hand.
+
 ```bash
 make install
 ```
@@ -149,6 +151,7 @@ Then:
 | Stop without a snapshot | `make down s=x ARGS=--no-backup` |
 | Update images | `make update-running` or `make update s=x` |
 | Snapshot / restore | `make backup s=x`, `make snapshots s=x`, `make restore s=x [SNAP=<ts>]` |
+| Everything on another disk, photos included | `make backups-setup` once, then `make backups-save`; `make backups` shows what is saved ([Backup drive](docs/08-maintenance.md#backup-drive)) |
 | Undo an update | `make rollback s=x` (config + data), see [Going back](#11-going-back) |
 | Wipe a service to fresh | `make reset s=x` (keeps a verified snapshot first) |
 | Free disk space | `make gc`, `make orphaned-volumes` |

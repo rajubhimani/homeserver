@@ -30,7 +30,7 @@ print(json.dumps({
 @pytest.fixture
 def settings(tmp_path):
     """homeserver.py's settings as a fresh process works them out from a given root .env."""
-    for name in ("homeserver.py", "stack.py", "services.json", "setup.json"):
+    for name in ("homeserver.py", "stack.py", "store.py", "services.json", "setup.json"):
         shutil.copy(REPO / name, tmp_path / name)
     (tmp_path / "services").symlink_to(REPO / "services")
 

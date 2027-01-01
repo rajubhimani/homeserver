@@ -125,7 +125,8 @@ def test_bundle_requires_apply_to_up_but_never_to_down(fake, cli):
     assert set(required) <= fake.running
 
 
-def test_group_targets_cover_category_members(fake, cli):
+def test_group_targets_cover_category_members(fake, cli, monkeypatch):
+    monkeypatch.setattr(hs, "store_problem", lambda: None)  # backrest only starts with a backup drive
     group, members = next((g, m) for g, m in hs.SERVICE_GROUPS.items() if len(m) > 1 and g not in hs.BUNDLE_MEMBERS)
     cli("prod", "up", f"group:{group}")
     assert set(members) <= set(ups(fake))

@@ -608,10 +608,11 @@ capture nightly-backup; cap_files "$BACKUP_BIN" "$BACKUP_UNIT.service" "$BACKUP_
 OWNER="${SUDO_USER:-$(stat -c %U "$REPO_ROOT")}"
 cat >"$BACKUP_BIN" <<EOF
 #!/usr/bin/env bash
-# Nightly snapshot of every running service (docker/host-boot-safety.sh, item 7). Runs as root so it can
+# Nightly backup (docker/host-boot-safety.sh, item 7): every app to the backup drive when one is set up and
+# plugged in, otherwise a local snapshot of every running service. Runs as root so it can
 # read the ntfy settings; the backup itself runs as $OWNER, who owns the repo and the snapshots.
 . /etc/homeserver-mount-watch.env
-out=\$(runuser -u $OWNER -- bash -lc 'cd "$REPO_ROOT" && uv run homeserver.py prod backup running --no-wg' 2>&1); rc=\$?
+out=\$(runuser -u $OWNER -- bash -lc 'cd "$REPO_ROOT" && uv run homeserver.py backups nightly' 2>&1); rc=\$?
 printf '%s\n' "\$out" | sed 's/\x1b\[[0-9;]*m//g' | tail -25
 if [ \$rc -ne 0 ] || printf '%s' "\$out" | grep -q -E 'FAILED|✖'; then
   msg="Nightly backup had failures (exit \$rc). Read: journalctl -u homeserver-nightly-backup"
@@ -623,14 +624,14 @@ EOF
 chmod 755 "$BACKUP_BIN"
 cat >"$BACKUP_UNIT.service" <<EOF
 [Unit]
-Description=Homeserver nightly backup (snapshot every running service onto the HDD)
+Description=Homeserver nightly backup
 After=docker.service
 Requires=docker.service
 RequiresMountsFor=$REQUIRED_MOUNTS
 [Service]
 Type=oneshot
 ExecStart=$BACKUP_BIN
-TimeoutStartSec=3h
+TimeoutStartSec=10h
 EOF
 cat >"$BACKUP_UNIT.timer" <<EOF
 [Unit]

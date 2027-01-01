@@ -53,6 +53,7 @@ def test_setup_questions(home, tmp_path, monkeypatch, capsys):
         "DATA_DIR": str(tmp_path / "d"),
         "MEDIA_DIR": str(tmp_path / "m"),
         "BACKUP_ROOT": str(tmp_path / "b"),
+        "Use a separate folder": "y",
         "Create it?": "y",
         "Toggle": "",
         "Real email?": "",
@@ -85,19 +86,20 @@ def test_setup_questions(home, tmp_path, monkeypatch, capsys):
 
 
 def test_setup_starts_private_by_default(home, tmp_path, monkeypatch):
-    """Enter on every question but the folders: this machine only, and it never asks for a domain."""
+    """Enter on every question: this machine only, one data folder, and it never asks for a domain."""
     def fake_input(prompt: str = "") -> str:
         assert "Your domain" not in prompt
-        for key, folder in (("DATA_DIR", "d"), ("MEDIA_DIR", "m"), ("BACKUP_ROOT", "b")):
-            if key in prompt:
-                return str(tmp_path / folder)
-        return "y" if "Create it?" in prompt else ""
+        return ""
 
+    monkeypatch.setenv("HOME", str(tmp_path / "me"))  # the default folder is ~/homeserver-data
     monkeypatch.setattr(builtins, "input", fake_input)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     stack, root_set = hs.ask_setup(None, hs.load_catalog())
     assert stack.reach == [st.Reach.HOME]
     assert (root_set["ACCESS"], root_set["WG_TUNNEL"]) == ("local", "off") and "DOMAIN" not in root_set
+    data = "~/homeserver-data"
+    assert [root_set[k] for k in hs.PATH_KEYS] == [data, f"{data}/media", f"{data}/snapshots"]
+    assert (tmp_path / "me" / "homeserver-data" / "snapshots").is_dir()
 
 
 def test_setup_answers_need_the_root_paths(home, cli, tmp_path):

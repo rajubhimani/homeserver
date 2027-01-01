@@ -185,6 +185,24 @@ server {
     }
 }
 
+# ── Backrest (the backup drive's web page; has its own login) ─────────────────
+server {
+    listen 80;
+    access_log /var/log/nginx/access.log cf_combined;
+    server_name backrest.${DOMAIN};
+    location / {
+        set $upstream http://backrest:9898;
+        proxy_pass $upstream;
+        proxy_set_header Host $visitor_host;
+        proxy_set_header X-Real-IP $real_client_ip;
+        proxy_set_header X-Forwarded-For $real_client_ip;
+        proxy_set_header X-Forwarded-Proto $visitor_scheme;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+    }
+}
+
 # ── Plane ─────────────────────────────────────────────────────────────────────
 server {
     listen 80;

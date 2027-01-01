@@ -22,11 +22,15 @@ uv run homeserver.py why clamav       # "comes with nextcloud"
 
 `up` and `down` ([15 — Starting services](15-starting-services.md)) still work for trying one app. They never change `stack.toml`.
 
+## Coming from another computer
+
+On the first run, setup asks "Bring back apps from a backup drive?". Answer yes, and it asks only for a data folder, the drive and the backup password, then restores the settings and every app ([Backup drive](08-maintenance.md#backup-drive)). Enter skips it.
+
 ## The five questions
 
 1. **Who will use it?** Pick a quick start (Just me, Family, Small company, Developer) or start empty. A quick start only ticks goals at question 4, and you can untick any of them. The number of people sets `HOMESERVER_USERS`, which sizes memory limits.
 2. **How will you reach it?** On this computer only (the default), from anywhere through your domain (Cloudflare Tunnel), privately by VPN (WireGuard), or a mix. This sets `ACCESS` ([03](03-access.md)). It asks for your domain only for the last two. If you don't reach the server through the domain, cloudflared leaves the base. The VPN choice sets `WG_TUNNEL`.
-3. **Where should data live?** `DATA_DIR`, `MEDIA_DIR` and `BACKUP_ROOT`. Nothing is guessed. Each folder must be a full path. It is created if you agree, checked for write access and free space, and you get a warning if backups sit on the same disk as the data.
+3. **Where should your data live?** One folder (`~/homeserver-data` if you press Enter). Photos go in `media/` and snapshots in `snapshots/` inside it. Say yes to "a separate folder or drive" to choose `DATA_DIR`, `MEDIA_DIR` and `BACKUP_ROOT` yourself. Folders are checked for write access and free space, and you get a warning if snapshots sit on the same disk as the data.
 4. **What do you want it to do?** A checklist in everyday words (back up photos, keep notes, chat with a team…), from `setup.json`. When a goal has more than one app, you choose right there, with the lighter app listed first. Pick one or more (`1 2`): for notes, SilverBullet for quick lists and Trilium as a wiki can run side by side. Each goal shows the service it replaces ("Back up photos and videos from phones · instead of Google Photos", from `replaces` in `services.json`), and so does each choice. Next to each ticked goal, the list shows any support the app comes with.
 5. **Should apps send real email?** No (the default): Mailpit keeps every message on the server so you can still read password resets. Yes: no Mailpit. Each app's SMTP settings stay in its own `.env`, as written there (`SMTP_HOST=mailpit`), so **point them at your mail server yourself**. Until you do, their email goes nowhere. There is no shared mail-server setting yet.
 

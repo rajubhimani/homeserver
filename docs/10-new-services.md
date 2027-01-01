@@ -23,6 +23,7 @@ Each service has its own consolidated doc under `docs/services/` — setup steps
 | Service | Doc |
 | --- | --- |
 | Beszel | [docs/services/beszel.md](services/beszel.md) |
+| Backrest (web page of the backup drive) | [docs/services/backrest.md](services/backrest.md) |
 | Portainer CE | [docs/services/portainer.md](services/portainer.md) |
 | Docs | [docs/services/docs.md](services/docs.md) |
 | Nextcloud | [docs/services/nextcloud.md](services/nextcloud.md) |

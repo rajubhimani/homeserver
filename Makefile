@@ -290,6 +290,24 @@ migrate: ## Move a service's Postgres to a new image from its latest dump, e.g. 
 precreate: ## Create containers without starting (shows in Portainer)
 	$(need_target)$(HS) $(ENV) precreate $(TARGET) $(ARGS)
 
+##@ Backup drive (every app on another disk: encrypted, only changes are added, photos included)
+.PHONY: backups backups-setup backups-save backups-restore backups-list backups-check backups-password
+backups: ## Every app, when it was last saved, and whether a reset is safe
+	$(HS) backups
+backups-setup: ## Choose the backup drive and make the password (or connect an existing one)
+	$(HS) backups setup $(ARGS)
+backups-save: ## Save everything now, or one app: make backups-save s=immich
+	$(HS) backups save $(or $(s),all) $(ARGS)
+backups-restore: ## Bring an app back: make backups-restore s=immich [DATE=2026-12-31] (s=all: everything)
+	@[ -n "$(s)" ] || { echo "s=<app> needed (or s=all)"; exit 1; }
+	$(HS) backups restore $(s) $(if $(DATE),--date $(DATE)) $(ARGS)
+backups-list: ## The saved copies of one app: make backups-list s=immich
+	$(HS) backups list $(s)
+backups-check: ## Read part of the backups back to find damage (ARGS=--full: all of it)
+	$(HS) backups check $(ARGS)
+backups-password: ## Show the backup password, to write it on paper
+	$(HS) backups password
+
 ##@ Tiers (each tier also starts the tiers below it; down stops only that tier)
 TIER_ACTIONS := up down restart update backup precreate
 $(foreach a,$(TIER_ACTIONS),$(eval .PHONY: $(addprefix $(a)-,$(TIERS))))

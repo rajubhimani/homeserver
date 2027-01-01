@@ -31,6 +31,7 @@ ENV_EXAMPLE_EXCEPTIONS = {
 # compose bind sources that are deliberately not service data under DATA_DIR
 BIND_VAR_EXCEPTIONS = {
     "WORKSPACE_ROOT": "code-server opens the repo itself, not data",
+    "BACKUP_STORE": "the backup drive, chosen in the root .env, on another disk than the data on purpose",
     "BESZEL_SMART_DISK": "a disk device for S.M.A.R.T., not a folder",
 }
 SYSTEM_SOURCES = {"/", "/proc", "/sys", "/dev/disk", "/var/run", "/var/lib/docker", "/etc/localtime", "/lib/modules"}

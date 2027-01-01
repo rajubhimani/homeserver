@@ -83,6 +83,7 @@
     {"id": "sso", "label": "One login for every app", "apps": ["authentik"]},
     {"id": "resources", "label": "See how busy the server is: CPU, memory, disk (Beszel)", "apps": ["beszel"]},
     {"id": "containers", "label": "Manage containers in the browser (Portainer)", "apps": ["portainer"]},
+    {"id": "backups", "label": "See my backups in the browser (needs a backup drive)", "apps": ["backrest"]},
     {"id": "guides", "label": "Read this project's guides in the browser", "apps": ["docs"]},
     {"id": "logs", "label": "Read container logs in the browser", "apps": ["dozzle"]},
     {"id": "metrics", "label": "Detailed metrics and dashboards (Grafana)", "apps": ["observability"]},

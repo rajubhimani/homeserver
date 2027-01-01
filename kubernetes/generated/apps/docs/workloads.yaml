@@ -23,7 +23,7 @@ spec:
         homeserver/service: docs
         app.kubernetes.io/name: docs
       annotations:
-        homeserver/config-sha256: d7b96dc898b316e19892a64257896a0568905dd4c18c66f4e3cf9f6dcf312a54
+        homeserver/config-sha256: 4c5bc55476f188f1b031ebda941a3dc17a9a478b4c0253b7c73c01847c9c446b
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false

@@ -14,9 +14,12 @@ and its test double can't drift apart.
 
 from __future__ import annotations
 
+import io
+import json
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -58,6 +61,10 @@ class FakeBackend(hs.DockerBackend):
         self.dbs: dict[str, set[str]] = {"shared-postgres": set(), "shared-mariadb": set()}
         self.events: list[tuple] = []  # ordered log of lifecycle/db operations
         self.exec_calls: list[dict] = []
+        self.saved: list[dict] = []  # the backup drive's snapshots
+        self.forgotten = 0
+        self.restic_exit: dict[str, int] = {}
+        self.backup_exit = 0  # of a backup that still made a snapshot (restic's 3: some files unreadable)
 
     @staticmethod
     def _project(files: list[Path]) -> str:
@@ -161,6 +168,55 @@ class FakeBackend(hs.DockerBackend):
         Path(dest_file).write_text("\n".join(members))
         return True, ""
 
+    # ── backup drive ──
+    def restic(self, args, mounts, password, on_line=None):
+        """Enough of restic for the lifecycle: snapshots keep the mounted folders' files and the meta folder's
+        bytes; restore writes the folders back exactly (--delete). restic_exit maps a command to a failure."""
+        cmd = args[0]
+        self.events.append(("restic", cmd, *(a for a in args[1:] if not a.startswith("--"))))
+        if cmd in self.restic_exit:
+            return self.restic_exit[cmd], b"", f"{cmd} failed"
+        binds = {m.target: m for m in mounts if m.target != "/repo"}
+        if cmd == "backup":
+            tags = [args[i + 1] for i, a in enumerate(args) if a == "--tag"]
+            n = len(self.saved) + self.forgotten + 1
+            snap = {"id": f"{n:08x}" + "0" * 56, "time": f"2026-12-31T10:{n // 60:02d}:{n % 60:02d}.123456789Z", "tags": tags,
+                    "summary": {"total_bytes_processed": 1000}, "running": sorted(self.running)}
+            snap["files"] = {t: {str(f.relative_to(m.source)): f.read_bytes() for f in Path(m.source).rglob("*") if f.is_file()}
+                             for t, m in binds.items() if m.source.startswith("/")}
+            snap["volumes"] = [m.source for m in binds.values() if not m.source.startswith("/")]
+            self.saved.append(snap)
+            done = {"message_type": "summary", "snapshot_id": snap["id"], "total_bytes_processed": 1000, "data_added": 10}
+            return self.backup_exit, json.dumps(done).encode(), ""
+        if cmd == "snapshots":
+            return 0, json.dumps([{k: s[k] for k in ("id", "time", "tags", "summary")} for s in self.saved]).encode(), ""
+        if cmd == "forget" and not args[1].startswith("--"):
+            self.saved = [s for s in self.saved if s["id"] != args[1]]
+            self.forgotten += 1
+        if cmd in ("dump", "restore"):
+            snap = next(s for s in self.saved if s["id"] in args)
+        if cmd == "dump":
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                for name, data in snap["files"][args[-1]].items():
+                    member = tarfile.TarInfo(f"{args[-1].lstrip('/')}/{name}")
+                    member.size = len(data)
+                    tar.addfile(member, io.BytesIO(data))
+            return 0, buf.getvalue(), ""
+        if cmd == "restore":
+            assert "--delete" in args and all(m.writable for m in binds.values())
+            for target, m in binds.items():
+                if not m.source.startswith("/"):
+                    self.events.append(("restic_volume", m.source))
+                    continue
+                for old in [f for f in Path(m.source).rglob("*") if f.is_file()]:
+                    old.unlink()
+                for name, data in snap["files"][target].items():
+                    dest = Path(m.source) / name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+        return 0, b"", ""
+
     def remove_dir(self, host_dir):
         import shutil
         shutil.rmtree(host_dir, ignore_errors=True)
@@ -227,6 +283,8 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(hs, "SERVICE_DATA_ROOT", tmp_path / "data")
     monkeypatch.setattr(hs, "BACKUP_ROOT", tmp_path / "backup")
     monkeypatch.setattr(hs, "DB_DUMP_ROOT", tmp_path / "db_dump")
+    monkeypatch.setattr(hs, "BACKUP_STORE", None)  # never this machine's real backup drive
+    monkeypatch.setattr(hs, "BACKUP_STORE_PASSWORD", "")
     # Config backup reads the repo's git-ignored files (.env secrets): never this machine's real ones.
     monkeypatch.setattr(hs, "CONFIG_ROOT", tmp_path / "repo")
     monkeypatch.setattr(hs, "ensure_wg_tunnel_ready", lambda service, env: None)

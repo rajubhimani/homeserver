@@ -63,7 +63,7 @@ documenso, invoiceshelf, erpnext, ghostfolio, openproject, mattermost,
 rocketchat, zulip, mail-archiver, bichon, orangehrm.
 
 **Manual-only services** (never started by any tier — start individually with `up <service>`):
-gitlab (redundant with forgejo at far higher memory cost).
+gitlab (redundant with forgejo at far higher memory cost), backrest (needs a backup drive first: `make backups-setup`).
 
 ---
 
@@ -73,6 +73,7 @@ gitlab (redundant with forgejo at far higher memory cost).
 | --- | --- | --- | --- | --- |
 | Beszel | `beszel` | 8106 | 8090 | monitoring |
 | nginx-plain | `nginx-plain` | 8180 / 8443 | 80 / 443 | min |
+| Backrest | `backrest` | 8165 | 9898 | manual |
 | Portainer | `portainer` | 9000 / 9445 | 9000 / 9443 | monitoring |
 | Docs | `docs` | 8144 | 80 | monitoring |
 | Landing Page | `landing` | 8080 | 80 | min |
@@ -190,6 +191,7 @@ UI at `http://<server>:8181`. Add proxy hosts manually through the web interface
 | Domain | Forward Hostname | Forward Port | Tier |
 | --- | --- | --- | --- |
 | `beszel.yourdomain.com` | `beszel` | `8090` | monitoring |
+| `backrest.yourdomain.com` | `backrest` | `9898` | manual |
 | `portainer.yourdomain.com` | `portainer` | `9000` | monitoring |
 | `docs.yourdomain.com` | `docs` | `80` | monitoring |
 | `ntfy.yourdomain.com` | `ntfy` | `80` | monitoring |

@@ -1,0 +1,4 @@
+services:
+  backrest:
+    ports:
+      - "8165:9898"
