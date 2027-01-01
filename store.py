@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 # restic has no LTS line: the newest release (docs/10-new-services.md, "Which version to run").
-IMAGE = "restic/restic:0.20.0"
+IMAGE = "docker.io/restic/restic:0.20.0"
 REPO_MOUNT = "/repo"
 CACHE_VOLUME = "homeserver-restic-cache"  # restic's own index cache; deleting it costs time, never data
 HOSTNAME = "homeserver"  # fixed, so saves from an old and a new machine count as the same series

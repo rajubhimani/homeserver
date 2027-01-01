@@ -315,3 +315,8 @@ def test_server_settings_come_back_without_the_old_machines_folders(drive, cli):
         assert cli("backups", "restore-server") == 0
     got = read(root)
     assert (got["DOMAIN"], got["DATA_DIR"], got["BACKUP_STORE"]) == ("home.test", "/new", "/new-usb")
+
+
+def test_the_restic_image_has_its_full_name():
+    # Podman refuses a short name ("restic/restic") when there is no terminal to ask in, such as the nightly run.
+    assert store.IMAGE.startswith("docker.io/")
