@@ -2,5 +2,3 @@ services:
   landing:
     security_opt:
       - label=disable
-    volumes:
-      - ./nginx.podman.conf:/template/nginx.conf:ro

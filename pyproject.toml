@@ -14,9 +14,16 @@ docker-sdk = ["python-on-whales>=0.81,<0.82"]
 [dependency-groups]
 # Test suite only — homeserver.py itself stays pure-stdlib. Run: uv run pytest
 dev = [
+    {include-group = "web"},
+    "httpx>=0.28",  # FastAPI's test client
     "pyflakes>=4.0.2",
     "pytest>=8",
     "pyyaml>=6",
+]
+# The web page (make web). Run: uv run --group web python -m web
+web = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [tool.pytest.ini_options]

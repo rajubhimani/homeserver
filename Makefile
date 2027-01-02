@@ -290,6 +290,12 @@ migrate: ## Move a service's Postgres to a new image from its latest dump, e.g. 
 precreate: ## Create containers without starting (shows in Portainer)
 	$(need_target)$(HS) $(ENV) precreate $(TARGET) $(ARGS)
 
+##@ Web page (setup, apps and backups in the browser, on this computer only)
+.PHONY: web
+web: ## Open the server's web page: prints a link (ARGS="--port 9000" for another port)
+	@command -v uv >/dev/null || { echo "The web page needs uv: make tools-uv"; exit 1; }
+	@uv run --group web python -m web $(ARGS)
+
 ##@ Backup drive (every app on another disk: encrypted, only changes are added, photos included)
 .PHONY: backups backups-setup backups-save backups-restore backups-list backups-check backups-password
 backups: ## Every app, when it was last saved, and whether a reset is safe

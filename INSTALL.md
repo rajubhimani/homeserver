@@ -31,7 +31,7 @@ make tools-uv         # uv, which runs homeserver.py with the pinned Python vers
 make prereqs          # ✔ docker, compose, daemon reachable, git, uv
 ```
 
-Details: [02 — Docker + shared network](docs/02-docker-network.md). Podman works too: set `RUNTIME=podman` and `DOCKER_SOCKET` in `.env` (step 3).
+Details: [02 — Docker + shared network](docs/02-docker-network.md). Podman can be used instead: pick it in `make setup` ([what differs, and what has been checked](docs/18-guided-setup.md#docker-or-podman)), or set `RUNTIME=podman` and `DOCKER_SOCKET` in `.env` (step 3).
 
 ## 2. Data drive
 

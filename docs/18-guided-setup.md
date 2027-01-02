@@ -22,9 +22,28 @@ uv run homeserver.py why clamav       # "comes with nextcloud"
 
 `up` and `down` ([15 — Starting services](15-starting-services.md)) still work for trying one app. They never change `stack.toml`.
 
+**Prefer a browser?** `make web` asks the same questions on a page ([19 — Web page](19-web-page.md)).
+
 ## Coming from another computer
 
 On the first run, setup asks "Bring back apps from a backup drive?". Answer yes, and it asks only for a data folder, the drive and the backup password, then restores the settings and every app ([Backup drive](08-maintenance.md#backup-drive)). Enter skips it.
+
+## Docker or Podman
+
+Setup first asks what should run your apps, and says so if one of the two isn't ready on this machine.
+
+| | Docker | Podman |
+| --- | --- | --- |
+| **Runs as** | A root service | Your own user, without a root service |
+| **You install** | Docker Engine with the compose plugin | `podman` and `docker-compose` |
+| **Local address** | `http://localhost` | `http://localhost:8180`: a normal user usually may not use port 80 |
+| **Setup also** | – | turns on Podman's socket, starting your apps again after a reboot, and keeping them running after you log out |
+
+- **It sets** `RUNTIME`, `DOCKER_SOCKET` and, when needed, `PROXY_PORT` in the root `.env`.
+- **The apps' own network is checked too.** If your home network, a VPN or another container network already uses `172.19.0.0/16`, setup picks a free range and saves it as `HOMESERVER_SUBNET`. Once the `homeserver` network exists, its range is kept.
+- **Switching later doesn't move your apps' data.** Save everything to a [backup drive](08-maintenance.md#backup-drive), stop your apps, run `make setup` and pick the other one, then `make backups-restore s=all`.
+- **Checked on Podman 6.2 (2027-01-02):** the proxy, the landing page and Vaultwarden start and open, and Vaultwarden was saved to a backup drive and restored. Uptime Kuma, ntfy and Mailpit start. No other app has been checked yet, and neither has a switch between the two.
+- **Expect trouble** with apps that need root on the host, such as wg-easy (the VPN). The host fixes (`make host-setup`) and the nightly timer are written for Docker.
 
 ## The five questions
 

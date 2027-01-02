@@ -289,6 +289,9 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(hs, "CONFIG_ROOT", tmp_path / "repo")
     monkeypatch.setattr(hs, "ensure_wg_tunnel_ready", lambda service, env: None)
     monkeypatch.setattr(hs, "WG_TUNNEL", True)  # tests must not depend on this machine's root .env
+    monkeypatch.setattr(hs, "runtime_problem", lambda runtime: None)  # asks the real docker and podman
+    monkeypatch.setattr(hs, "container_subnets", lambda runtime: {})
+    monkeypatch.setattr(hs, "RUNTIME", "docker")
     monkeypatch.setattr(hs, "check_data_mounts", lambda service: True)
     # Lifecycle tests run on the real service folders, which have no .env here: the config check has its own tests.
     monkeypatch.setattr(hs, "config_ready", lambda service, env: True)

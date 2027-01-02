@@ -19,7 +19,7 @@ SERVICES = json.loads((REPO / "services.json").read_text())["services"]
 BY_SLUG = {s["slug"]: s for s in SERVICES}
 KNOWN_TIERS = {"min", "expose", "core", "monitoring", "daily", "browser", "office", "automation-ai", "extra", "manual", "shared"}
 ABOVE_CORE = {"monitoring", "daily", "browser", "office", "automation-ai", "extra", "manual"}
-INJECTED_VARS = {"DOMAIN", "DATA_ROOT", "DATA_DIR", "MEDIA_DIR", "DOCKER_SOCKET", "HOMESERVER_SUBNET", "BROWSER_NET",
+INJECTED_VARS = {"DOMAIN", "DATA_ROOT", "DATA_DIR", "MEDIA_DIR", "DOCKER_SOCKET", "HOMESERVER_SUBNET", "BROWSER_NET", "HOMESERVER_GATEWAY",
                  "BACKUP_STORE", "BACKUP_STORE_PASSWORD"}  # set by homeserver.py's compose_env / root .env
 
 

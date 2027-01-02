@@ -311,6 +311,9 @@ if not (PROXY_PORT.isdigit() and 1 <= int(PROXY_PORT) <= 65535):
 URL_SCHEME = "http" if LOCAL_ACCESS else "https"
 URL_PORT = f":{PROXY_PORT}" if LOCAL_ACCESS and PROXY_PORT != "80" else ""
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
+RUNTIMES = {"docker": "Docker", "podman": "Podman"}
+# Packs and unpacks volumes. The full name: Podman doesn't guess docker.io for a short one without a terminal.
+HELPER_IMAGE = "docker.io/library/alpine:3.21"
 # dev or prod for the commands that take no env argument (check-config, env, start, stop, add, remove, setup).
 HOMESERVER_ENV_DEFAULT = "prod" if LOCAL_ACCESS else _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
 # WG_TUNNEL=off (root .env): this machine doesn't run the WireGuard VPN (a laptop/dev box next to the 24/7 server).
@@ -346,6 +349,14 @@ def browser_net(subnet: str = HOMESERVER_SUBNET) -> str:
         sys.exit(1)
     a, b = net.network_address.packed[:2]
     return f"{a}.{b}.255"
+
+
+def network_gateway(subnet: str = HOMESERVER_SUBNET) -> str:
+    """The 'homeserver' network's first address. Podman answers the containers' DNS there (Docker: 127.0.0.11)."""
+    import ipaddress
+    return str(ipaddress.ip_network(subnet).network_address + 1)
+
+
 # Snapshots to keep per service before auto-pruning the oldest; -1 = unlimited
 BACKUP_RETENTION = int(_ROOT_ENV.get("BACKUP_RETENTION", "5"))
 # reset-backup-<ts> folders (each reset's verified pre-wipe snapshot) to keep
@@ -1033,21 +1044,21 @@ class SubprocessBackend(DockerBackend):
 
     def tar_volume_to(self, volume: str, dest_dir: Path, archive_name: str) -> bool:
         args = [
-            "run", "--rm", "-v", f"{volume}:/from:ro", "-v", f"{dest_dir}:/backup", "alpine:3.21",
+            "run", "--rm", "-v", f"{volume}:/from:ro", "-v", f"{dest_dir}:/backup", HELPER_IMAGE,
             "sh", "-c", tar_to_backup_cmd(archive_name),
         ]
         return self._run(args).returncode == 0
 
     def tar_dir_to(self, host_dir: Path, dest_dir: Path, archive_name: str) -> bool:
         args = [
-            "run", "--rm", "-v", f"{host_dir}:/from:ro", "-v", f"{dest_dir}:/backup", "alpine:3.21",
+            "run", "--rm", "-v", f"{host_dir}:/from:ro", "-v", f"{dest_dir}:/backup", HELPER_IMAGE,
             "sh", "-c", tar_to_backup_cmd(archive_name),
         ]
         return self._run(args).returncode == 0
 
     def untar_into_volume(self, volume: str, archive_path: Path) -> bool:
         args = [
-            "run", "--rm", "-v", f"{volume}:/to", "-v", f"{archive_path.parent}:/backup", "alpine:3.21",
+            "run", "--rm", "-v", f"{volume}:/to", "-v", f"{archive_path.parent}:/backup", HELPER_IMAGE,
             "sh", "-c", f"find /to -mindepth 1 -delete; tar xzf /backup/{archive_path.name} -C /to",
         ]
         return self._run(args).returncode == 0
@@ -1055,7 +1066,7 @@ class SubprocessBackend(DockerBackend):
     def untar_into_dir(self, archive_path: Path, dest_dir: Path) -> bool:
         dest_dir.mkdir(parents=True, exist_ok=True)
         args = [
-            "run", "--rm", "-v", f"{dest_dir}:/to", "-v", f"{archive_path.parent}:/backup", "alpine:3.21",
+            "run", "--rm", "-v", f"{dest_dir}:/to", "-v", f"{archive_path.parent}:/backup", HELPER_IMAGE,
             "sh", "-c", f"find /to -mindepth 1 -delete; tar xzf /backup/{archive_path.name} -C /to",
         ]
         return self._run(args).returncode == 0
@@ -1066,7 +1077,7 @@ class SubprocessBackend(DockerBackend):
         args = [RUNTIME, "run", "--rm", "-i"]
         for host, name in mounts.items():
             args += ["-v", f"{Path(host).resolve()}:/src/{name}:ro"]
-        args += ["-v", f"{dest_file.parent.resolve()}:/out", "alpine:3.21", "sh", "-c",
+        args += ["-v", f"{dest_file.parent.resolve()}:/out", HELPER_IMAGE, "sh", "-c",
                  "umask 077 && cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
                  + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"
                  + f" && {private_file_sh(f'/out/{dest_file.name}', '/out')}"]
@@ -1080,7 +1091,7 @@ class SubprocessBackend(DockerBackend):
         host_dir = host_dir.resolve()
         if not host_dir.exists():
             return True
-        args = ["run", "--rm", "-v", f"{host_dir.parent}:/parent", "alpine:3.21", "rm", "-rf", f"/parent/{host_dir.name}"]
+        args = ["run", "--rm", "-v", f"{host_dir.parent}:/parent", HELPER_IMAGE, "rm", "-rf", f"/parent/{host_dir.name}"]
         return self._run(args).returncode == 0 and not host_dir.exists()
 
     def system_prune(self) -> tuple[bool, str]:
@@ -1356,7 +1367,7 @@ class PythonOnWhalesBackend(DockerBackend):
     def tar_volume_to(self, volume: str, dest_dir: Path, archive_name: str) -> bool:
         try:
             self._docker.run(
-                "alpine:3.21", ["sh", "-c", tar_to_backup_cmd(archive_name)],
+                HELPER_IMAGE, ["sh", "-c", tar_to_backup_cmd(archive_name)],
                 volumes=[(volume, "/from", "ro"), (dest_dir, "/backup")],
                 remove=True,
             )
@@ -1368,7 +1379,7 @@ class PythonOnWhalesBackend(DockerBackend):
     def tar_dir_to(self, host_dir: Path, dest_dir: Path, archive_name: str) -> bool:
         try:
             self._docker.run(
-                "alpine:3.21", ["sh", "-c", tar_to_backup_cmd(archive_name)],
+                HELPER_IMAGE, ["sh", "-c", tar_to_backup_cmd(archive_name)],
                 volumes=[(host_dir, "/from", "ro"), (dest_dir, "/backup")],
                 remove=True,
             )
@@ -1380,7 +1391,7 @@ class PythonOnWhalesBackend(DockerBackend):
     def untar_into_volume(self, volume: str, archive_path: Path) -> bool:
         try:
             self._docker.run(
-                "alpine:3.21",
+                HELPER_IMAGE,
                 ["sh", "-c", f"find /to -mindepth 1 -delete; tar xzf /backup/{archive_path.name} -C /to"],
                 volumes=[(volume, "/to"), (archive_path.parent, "/backup")],
                 remove=True,
@@ -1394,7 +1405,7 @@ class PythonOnWhalesBackend(DockerBackend):
         dest_dir.mkdir(parents=True, exist_ok=True)
         try:
             self._docker.run(
-                "alpine:3.21",
+                HELPER_IMAGE,
                 ["sh", "-c", f"find /to -mindepth 1 -delete; tar xzf /backup/{archive_path.name} -C /to"],
                 volumes=[(dest_dir, "/to"), (archive_path.parent, "/backup")],
                 remove=True,
@@ -1410,7 +1421,7 @@ class PythonOnWhalesBackend(DockerBackend):
         args = [RUNTIME, "run", "--rm", "-i"]
         for host, name in mounts.items():
             args += ["-v", f"{Path(host).resolve()}:/src/{name}:ro"]
-        args += ["-v", f"{dest_file.parent.resolve()}:/out", "alpine:3.21", "sh", "-c",
+        args += ["-v", f"{dest_file.parent.resolve()}:/out", HELPER_IMAGE, "sh", "-c",
                  "umask 077 && cd /src && tar " + " ".join(f"--exclude='{e}'" for e in excludes)
                  + f" -cf - -T - | gzip -1 > '/out/{dest_file.name}'"
                  + f" && {private_file_sh(f'/out/{dest_file.name}', '/out')}"]
@@ -1426,7 +1437,7 @@ class PythonOnWhalesBackend(DockerBackend):
             return True
         try:
             self._docker.run(
-                "alpine:3.21",
+                HELPER_IMAGE,
                 ["rm", "-rf", f"/parent/{host_dir.name}"],
                 volumes=[(host_dir.parent, "/parent")],
                 remove=True,
@@ -1649,6 +1660,7 @@ def compose_env(service: str) -> dict[str, str]:
     env["PROXY_PORT"] = PROXY_PORT
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
+    env["HOMESERVER_GATEWAY"] = network_gateway()
     if service == STORE_WEB_SERVICE:  # no other app gets to see the key to every app's data
         env["BACKUP_STORE"] = str(BACKUP_STORE or "")
         env["BACKUP_STORE_PASSWORD"] = BACKUP_STORE_PASSWORD
@@ -4765,7 +4777,152 @@ def show_help() -> None:
 
 
 
+# ── Docker or Podman ─────────────────────────────────────────────────
+
+
+def podman_socket() -> str:
+    """Where systemd puts Podman's socket: this user's own (rootless), or root's."""
+    if os.getuid() == 0:
+        return "/run/podman/podman.sock"
+    return f"{os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'}/podman/podman.sock"
+
+
+def runtime_problem(runtime: str) -> str | None:
+    """Why `runtime` can't run apps on this machine now, or None. Used before it is chosen, so not through BACKEND."""
+    def works(*args: str) -> bool:
+        try:
+            return subprocess.run([runtime, *args], capture_output=True, timeout=15).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    name = RUNTIMES.get(runtime, runtime)
+    if shutil.which(runtime) is None:
+        return f"{name} isn't installed"
+    if not works("ps", "-q"):
+        return f"{name} isn't running, or you aren't allowed to use it"
+    if not works("compose", "version"):
+        return f"{name} can't find Docker Compose: install docker-compose"
+    return None
+
+
+def low_ports_blocked() -> bool:
+    """Whether this user may not answer on port 80 (rootless Podman is bound by this; Docker runs as root)."""
+    try:
+        return os.getuid() != 0 and int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text()) > 80
+    except (OSError, ValueError):
+        return os.getuid() != 0
+
+
+def runtime_env(runtime: str, root: dict[str, str], access: str) -> dict[str, str]:
+    """The root .env values that follow from the choice. A socket set by hand for the same runtime is kept."""
+    if runtime not in RUNTIMES:
+        raise stacklib.StackError(f"RUNTIME must be one of {', '.join(RUNTIMES)}")
+    values = {"RUNTIME": runtime}
+    if root.get("RUNTIME", "docker") != runtime or not root.get("DOCKER_SOCKET"):
+        values["DOCKER_SOCKET"] = podman_socket() if runtime == "podman" else "/var/run/docker.sock"
+    if runtime == "podman" and access == Access.LOCAL and not root.get("PROXY_PORT") and low_ports_blocked():
+        values["PROXY_PORT"] = "8180"
+    return values
+
+
+def machine_env(runtime: str, root: dict[str, str], access: str) -> dict[str, str]:
+    """What setup works out for this machine: the runtime's settings and a subnet nothing else uses."""
+    return {**runtime_env(runtime, root, access), **subnet_env(runtime, root)}
+
+
+def default_runtime(root: dict[str, str]) -> str:
+    """The one in the root .env, unless only the other one works here."""
+    current = root.get("RUNTIME", "docker")
+    others = [r for r in RUNTIMES if r != current]
+    if current in RUNTIMES and (runtime_problem(current) is None or all(runtime_problem(r) for r in others)):
+        return current
+    return others[0]
+
+
+def container_subnets(runtime: str) -> dict[str, list[str]]:
+    """Every container network of `runtime` and its subnets. Asked before the choice is saved, so not through BACKEND."""
+    def ask(*args: str) -> str:
+        try:
+            proc = subprocess.run([runtime, "network", *args], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return proc.stdout if proc.returncode == 0 else ""
+
+    names = ask("ls", "--format", "{{.Name}}").split()
+    found = {}
+    for net in json.loads((ask("inspect", *names) if names else "") or "[]"):
+        rows = net.get("subnets") or (net.get("IPAM") or {}).get("Config") or []  # Podman's spelling, or Docker's
+        found[net.get("name") or net.get("Name")] = [s for r in rows if (s := r.get("subnet") or r.get("Subnet"))]
+    return found
+
+
+def routed_subnets(table: str) -> list[str]:
+    """The networks this machine is on or reaches (home network, VPN), from /proc/net/route. Not the default route."""
+    import ipaddress
+    found = []
+    for line in table.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) > 7 and int(parts[7], 16):  # both are hexadecimal, lowest byte first
+            addr, mask = (ipaddress.ip_address(int(p, 16).to_bytes(4, "little")) for p in (parts[1], parts[7]))
+            found.append(str(ipaddress.ip_network(f"{addr}/{mask}", strict=False)))
+    return found
+
+
+def free_subnet(wanted: str, used: list[str]) -> str:
+    """`wanted`, or the first /16 from the private ranges that nothing in `used` overlaps."""
+    import ipaddress
+    taken = [n for s in used if (n := ipaddress.ip_network(s, strict=False)).version == 4]
+    for cand in (wanted, *(f"172.{n}.0.0/16" for n in range(18, 32)), *(f"10.{n}.0.0/16" for n in range(200, 255))):
+        if not any(ipaddress.ip_network(cand).overlaps(t) for t in taken):
+            return cand
+    return wanted
+
+
+def subnet_env(runtime: str, root: dict[str, str]) -> dict[str, str]:
+    """HOMESERVER_SUBNET for this machine, decided in setup only: the 'homeserver' network's own when it exists (its
+    apps have addresses in it), otherwise the set one, unless another network here already uses it."""
+    import ipaddress
+    wanted = root.get("HOMESERVER_SUBNET") or HOMESERVER_SUBNET
+    nets = container_subnets(runtime)
+    if mine := [s for s in nets.get("homeserver", []) if ":" not in s]:
+        return {"HOMESERVER_SUBNET": mine[0]} if ipaddress.ip_network(mine[0]).prefixlen <= 16 else {}
+    try:
+        routes = routed_subnets(Path("/proc/net/route").read_text())
+    except OSError:
+        routes = []
+    return {"HOMESERVER_SUBNET": free_subnet(wanted, [*routes, *(s for subs in nets.values() for s in subs)])}
+
+
+def prepare_podman(socket_path: str) -> bool:
+    """Turn on what apps need from Podman: its socket (Compose and apps like Portainer talk to it), starting the
+    apps again after a reboot, and, for a user's own Podman, keeping them running after logout. Docker's service does
+    all of this by itself. A socket somewhere else is the user's own doing: only checked."""
+    if socket_path == podman_socket():
+        user = [] if os.getuid() == 0 else ["--user"]
+        steps = [(["systemctl", *user, "enable", "--now", "podman.socket"], "Podman's socket"),
+                 (["systemctl", *user, "enable", "podman-restart.service"], "starting apps again after a reboot")]
+        if user:
+            steps.append((["loginctl", "enable-linger"], "keeping apps running after you log out"))
+        for cmd, what in steps:
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                problem = proc.stderr.strip()[:200] if proc.returncode else ""
+            except OSError as exc:
+                problem = str(exc)
+            if problem:
+                warn(f"{what}: couldn't be turned on ({problem}). Try it yourself: {' '.join(cmd)}")
+            else:
+                success(f"{what}: on")
+    if not os.path.exists(socket_path):
+        error(f"Podman's socket isn't there ({socket_path}): apps can't start without it")
+        return False
+    os.environ["DOCKER_HOST"] = os.environ["CONTAINER_HOST"] = f"unix://{socket_path}"
+    return True
+
+
 def ensure_network() -> None:
+    if RUNTIME == "podman" and not os.path.exists(DOCKER_SOCKET):
+        prepare_podman(DOCKER_SOCKET)
     if not BACKEND.network_exists("homeserver"):
         warn("Network 'homeserver' not found — creating...")
         BACKEND.network_create("homeserver", HOMESERVER_SUBNET)
@@ -5422,10 +5579,49 @@ def reach_env(stk: stacklib.Stack) -> dict[str, str]:
             "WG_TUNNEL": "on" if stacklib.Reach.VPN in stk.reach else "off", "HOMESERVER_ENV": "prod"}
 
 
+def ask_runtime(root: dict[str, str], moving: bool) -> str:
+    """Docker or Podman. `moving`: apps were set up here before, and their data stays with the one they ran on."""
+    default = default_runtime(root)
+    names = list(RUNTIMES)
+    print(f"{BOLD}First: what should run your apps?{RESET}")
+    hints = {"docker": "the usual choice", "podman": "runs under your own account, without a root service"}
+    for i, r in enumerate(names, 1):
+        problem = runtime_problem(r)
+        print(f"  ({i}) {RUNTIMES[r]}: {hints[r]}" + (f"  {YELLOW}({problem}){RESET}" if problem else ""))
+    while True:
+        pick = _pick_numbers(_ask("Docker or Podman", str(names.index(default) + 1)), len(names))
+        chosen = names[pick[0] - 1] if pick else default
+        if moving and chosen != root.get("RUNTIME", "docker"):
+            warn(RUNTIME_MOVE)
+            if not _yes(f"Switch to {RUNTIMES[chosen]} anyway?", default=False, assume_yes=False):
+                continue
+        return chosen
+
+
+RUNTIME_MOVE = ("Apps you have now, and their data, don't move along. Back them up to a backup drive and stop them first, "
+                "then restore them after the switch")
+
+
+def setup_services(stk: stacklib.Stack, plan: stacklib.Plan) -> list[str]:
+    """Everything these answers run: the base, the apps, and the shared servers they use."""
+    # From the answers, not SERVICES_MIN: the ACCESS being written may differ from the one this process loaded.
+    tiers = {"min"} if reach_env(stk)["ACCESS"] == Access.LOCAL else {"min", "expose"}
+    base = [s["slug"] for s in _SERVICES_DATA["services"] if s.get("tier") in tiers and is_managed_service(s)
+            and (s["slug"] != "cloudflared" or stacklib.Reach.DOMAIN in stk.reach)]
+    if stacklib.Reach.VPN in stk.reach and (SERVICES_DIR / "wg-easy").is_dir():
+        base.append("wg-easy")
+    services = [*base, *plan.order]
+    for s in plan.order:
+        services += [d for d in shared_dependencies(s)[0] if d not in services]
+    return services
+
+
 def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[stacklib.Stack, dict[str, str]]:
     """The five questions. Returns the answers and the root .env values to set. Defaults: your earlier answers."""
     root = load_env_file(BASE_DIR / ".env")
     print(f"\n{BOLD}Set up your server{RESET}: five questions. Enter keeps the value in [brackets].\n")
+    runtime = ask_runtime(root, moving=stk is not None)
+    print()
     # 1. Who
     print(f"{BOLD}1 of 5  Who will use it?{RESET} A quick start ticks goals for you; you can change them at question 4.")
     for i, p in enumerate(catalog.profiles, 1):
@@ -5461,6 +5657,9 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
     picked = _pick_numbers(_ask("Pick", default), len(reaches)) or _pick_numbers(default, len(reaches))
     new.reach = [reaches[i - 1] for i in dict.fromkeys(picked)]
     root_set = reach_env(new)
+    root_set |= machine_env(runtime, root, root_set["ACCESS"])
+    if root_set.get("HOMESERVER_SUBNET", HOMESERVER_SUBNET) != (root.get("HOMESERVER_SUBNET") or HOMESERVER_SUBNET):
+        info(f"The apps' own network will use {root_set['HOMESERVER_SUBNET']}: the usual one is taken here")
     current_domain = root.get("DOMAIN", "")
     if EXAMPLE_TEXT.search(current_domain):
         current_domain = ""
@@ -5559,7 +5758,8 @@ def setup_from_backup() -> int:
     have = load_env_file(BASE_DIR / ".env")
     if not all(have.get(k) for k in PATH_KEYS):
         folders = _ask_one_folder("Folder for your data on this computer")
-        set_root_env({k: v for k, v in folders.items() if not have.get(k)})
+        runtime = ask_runtime(have, moving=False)
+        set_root_env({**{k: v for k, v in folders.items() if not have.get(k)}, **machine_env(runtime, have, have.get("ACCESS", ""))})
     # Fresh processes: this one read the root .env before the folders, the drive and the old settings were in it.
     me = [sys.executable, str(Path(__file__).resolve()), "backups"]
     for step in (["setup"], ["restore-server"], ["restore", "all"]):
@@ -5595,14 +5795,7 @@ def do_setup(argv: list[str]) -> int:
     apps = stacklib.stack_apps(stk, catalog)
     print()
     plan = show_plan(apps, stk, "prod", f"Your server · {stk.users} user(s) · {', '.join(stk.reach)} · email: {stk.email}")
-    # From the answers, not SERVICES_MIN: the ACCESS being written may differ from the one this process loaded.
-    tiers = {"min"} if root_set["ACCESS"] == Access.LOCAL else {"min", "expose"}
-    base = [s["slug"] for s in _SERVICES_DATA["services"] if s.get("tier") in tiers and is_managed_service(s)
-            and (s["slug"] != "cloudflared" or stacklib.Reach.DOMAIN in stk.reach)]
-    if stacklib.Reach.VPN in stk.reach and (SERVICES_DIR / "wg-easy").is_dir():
-        base.append("wg-easy")
-    services = [*base, *plan.order]
-    services += [d for s in plan.order for d in shared_dependencies(s)[0] if d not in services]
+    services = setup_services(stk, plan)
     if not _yes("\nWrite the settings?", default=True, assume_yes=assume_yes):
         info("Cancelled: nothing written")
         return 0
@@ -5614,6 +5807,9 @@ def do_setup(argv: list[str]) -> int:
     # write_service_env reads the root .env afresh, so the new DOMAIN is used; start runs in a fresh process for
     # the same reason (this one loaded the old folders and domain at import).
     write_stack_envs(services, given, stacklib.stack_env(stk, catalog))
+    now = load_env_file(BASE_DIR / ".env")
+    if now.get("RUNTIME") == "podman" and not prepare_podman(now.get("DOCKER_SOCKET") or podman_socket()):
+        return 1
     if no_start or not _yes("Start now?", default=True, assume_yes=assume_yes):
         info("Saved. Start any time with: uv run homeserver.py start")
         return 0
@@ -6094,7 +6290,8 @@ def backups_restore(argv: list[str]) -> int:
 
 
 # Root .env keys that describe this machine, not the server: never taken from a backup.
-MACHINE_KEYS = (*PATH_KEYS, "BACKUP_STORE", "BACKUP_STORE_PASSWORD", "RUNTIME", "DOCKER_SOCKET", "DOCKER_BACKEND")
+MACHINE_KEYS = (*PATH_KEYS, "BACKUP_STORE", "BACKUP_STORE_PASSWORD", "RUNTIME", "DOCKER_SOCKET", "DOCKER_BACKEND",
+                "HOMESERVER_SUBNET")
 
 
 def backups_restore_server(argv: list[str]) -> int:
@@ -6122,6 +6319,8 @@ def backups_restore_server(argv: list[str]) -> int:
             if not (_write_tar([(".env", text.encode("utf-8"))], merged) and restore_config_archive(merged, overwrite=True)):
                 return 1
             set_root_env({k: here[k] for k in MACHINE_KEYS if here.get(k)})  # a key the old file didn't have yet
+            merged_env = load_env_file(BASE_DIR / ".env")  # the old server's ACCESS with this machine's runtime
+            set_root_env(runtime_env(merged_env.get("RUNTIME") or "docker", merged_env, merged_env.get("ACCESS", "")))
     success("server settings restored")
     return 0
 
@@ -6168,6 +6367,20 @@ Don't change or delete files in the "restic" folder by hand.
 """
 
 
+def store_folder_problem(folder: Path) -> str | None:
+    if not folder.is_absolute():
+        return "use a full path (starting with / or ~)"
+    parent = folder if folder.exists() else folder.parent
+    if not parent.is_dir() or not os.access(parent, os.W_OK):
+        return f"{parent} doesn't exist or can't be written to"
+    return None
+
+
+def on_data_disk(folder: Path) -> bool:
+    parent = folder if folder.exists() else folder.parent
+    return bool(DATA_DIR and DATA_DIR.exists() and os.stat(parent).st_dev == os.stat(DATA_DIR).st_dev)
+
+
 def choose_store_folder() -> Path | None:
     """Ask for the drive. A folder on another disk than the data: the same disk is refused unless insisted on."""
     mounts = Path("/proc/mounts")
@@ -6181,14 +6394,10 @@ def choose_store_folder() -> Path | None:
             return None
         pick = _pick_numbers(reply, len(drives)) if reply.isdigit() else []
         folder = Path(drives[pick[0] - 1]) / "homeserver-backups" if pick else Path(os.path.expanduser(reply))
-        if not folder.is_absolute():
-            warn("use a full path (starting with / or ~)")
+        if problem := store_folder_problem(folder):
+            warn(problem)
             continue
-        parent = folder if folder.exists() else folder.parent
-        if not parent.is_dir() or not os.access(parent, os.W_OK):
-            warn(f"{parent} doesn't exist or can't be written to")
-            continue
-        if DATA_DIR and DATA_DIR.exists() and os.stat(parent).st_dev == os.stat(DATA_DIR).st_dev:
+        if on_data_disk(folder):
             warn("that is the same disk as your data: if it breaks or is erased, the backups go with it")
             if not _yes("Use it anyway?", default=False, assume_yes=False):
                 continue
@@ -6198,6 +6407,31 @@ def choose_store_folder() -> Path | None:
 def _use_store(folder: Path, password: str) -> None:
     global BACKUP_STORE, BACKUP_STORE_PASSWORD
     BACKUP_STORE, BACKUP_STORE_PASSWORD = folder, password
+
+
+def open_store(folder: Path, password: str) -> bool:
+    """Use the backups already in `folder`; False (and why, printed) when the password doesn't open them."""
+    _use_store(folder, password)
+    rc, _, err = store_run(["cat", "config", "--no-lock"]) if password else (12, b"", "")
+    if rc != 0:
+        store_error("couldn't open it", rc, err)
+    return rc == 0
+
+
+def create_store(folder: Path, password: str) -> bool:
+    (folder / "restic").mkdir(parents=True, exist_ok=True)
+    _use_store(folder, password)
+    rc, _, err = store_run(["init"])
+    if rc != 0:
+        store_error("couldn't set up the drive", rc, err)
+        return False
+    (folder / "READ-ME-FIRST.txt").write_text(STORE_README, encoding="utf-8")
+    return True
+
+
+def remember_store() -> None:
+    set_root_env({"BACKUP_STORE": str(BACKUP_STORE), "BACKUP_STORE_PASSWORD": BACKUP_STORE_PASSWORD})
+    success(f"Backup drive ready: {BACKUP_STORE}")
 
 
 def backups_setup(argv: list[str]) -> int:
@@ -6213,11 +6447,8 @@ def backups_setup(argv: list[str]) -> int:
     if (folder / "restic" / "config").is_file():
         info(f"Found existing backups in {folder}")
         for _ in range(3):
-            _use_store(folder, getpass.getpass("Backup password (not shown): ").strip())
-            rc, _, err = store_run(["cat", "config", "--no-lock"]) if BACKUP_STORE_PASSWORD else (12, b"", "")
-            if rc == 0:
+            if open_store(folder, getpass.getpass("Backup password (not shown): ").strip()):
                 break
-            store_error("couldn't open it", rc, err)
         else:
             return 1
     else:
@@ -6226,15 +6457,9 @@ def backups_setup(argv: list[str]) -> int:
         print("  Write it on paper now. Without it nobody can open the backups, you included.")
         while _ask("To check your note, type the last group of four") != password[-4:]:
             warn("that doesn't match: look at the password above")
-        (folder / "restic").mkdir(parents=True, exist_ok=True)
-        _use_store(folder, password)
-        rc, _, err = store_run(["init"])
-        if rc != 0:
-            store_error("couldn't set up the drive", rc, err)
+        if not create_store(folder, password):
             return 1
-        (folder / "READ-ME-FIRST.txt").write_text(STORE_README, encoding="utf-8")
-    set_root_env({"BACKUP_STORE": str(folder), "BACKUP_STORE_PASSWORD": BACKUP_STORE_PASSWORD})
-    success(f"Backup drive ready: {folder}")
+    remember_store()
     info("Every night by itself: make host-nightly-backup    Now: make backups-save")
     return 0
 

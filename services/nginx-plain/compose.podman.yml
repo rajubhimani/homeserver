@@ -3,4 +3,4 @@ services:
     security_opt:
       - label=disable
     environment:
-      NGINX_RESOLVER: "10.89.0.1"
+      NGINX_RESOLVER: ${HOMESERVER_GATEWAY:-172.19.0.1}  # where Podman answers DNS on the homeserver network
