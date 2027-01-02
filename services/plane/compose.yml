@@ -110,11 +110,11 @@ services:
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
       AWS_S3_ENDPOINT_URL: ${S3_ENDPOINT}
       AWS_S3_BUCKET_NAME: uploads
-      WEB_URL: https://plane.${DOMAIN}
-      CORS_ALLOWED_ORIGINS: https://plane.${DOMAIN}
-      APP_BASE_URL: https://plane.${DOMAIN}
-      ADMIN_BASE_URL: https://plane.${DOMAIN}
-      SPACE_BASE_URL: https://plane.${DOMAIN}
+      WEB_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      CORS_ALLOWED_ORIGINS: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      APP_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      ADMIN_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      SPACE_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
       SECRET_KEY: ${SECRET_KEY}
       GUNICORN_WORKERS: "2"
     depends_on:
@@ -195,8 +195,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      NEXT_PUBLIC_API_BASE_URL: https://plane.${DOMAIN}
-      NEXT_PUBLIC_ADMIN_BASE_URL: https://plane.${DOMAIN}
+      NEXT_PUBLIC_API_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      NEXT_PUBLIC_ADMIN_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
     depends_on:
       plane-api:
         condition: service_started
@@ -213,8 +213,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      NEXT_PUBLIC_API_BASE_URL: https://plane.${DOMAIN}
-      NEXT_PUBLIC_ADMIN_BASE_URL: https://plane.${DOMAIN}
+      NEXT_PUBLIC_API_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      NEXT_PUBLIC_ADMIN_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
     depends_on:
       plane-api:
         condition: service_started
@@ -233,8 +233,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      NEXT_PUBLIC_API_BASE_URL: https://plane.${DOMAIN}
-      NEXT_PUBLIC_ADMIN_BASE_URL: https://plane.${DOMAIN}
+      NEXT_PUBLIC_API_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
+      NEXT_PUBLIC_ADMIN_BASE_URL: ${URL_SCHEME:-https}://plane.${DOMAIN}${URL_PORT:-}
     depends_on:
       plane-api:
         condition: service_started

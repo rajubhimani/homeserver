@@ -53,7 +53,7 @@ services:
       PENPOT_DATABASE_USERNAME: penpot
       PENPOT_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       PENPOT_REDIS_URI: redis://${CACHE_HOST}:${CACHE_PORT}/0
-      PENPOT_PUBLIC_URI: https://penpot.${DOMAIN}
+      PENPOT_PUBLIC_URI: ${URL_SCHEME:-https}://penpot.${DOMAIN}${URL_PORT:-}
       PENPOT_ASSETS_STORAGE_BACKEND: assets-fs
       PENPOT_STORAGE_ASSETS_FS_DIRECTORY: /opt/data/assets
       PENPOT_SECRET_KEY: ${PENPOT_SECRET_KEY}
@@ -107,7 +107,7 @@ services:
           memory: 256M
     restart: unless-stopped
     environment:
-      PENPOT_PUBLIC_URI: https://penpot.${DOMAIN}
+      PENPOT_PUBLIC_URI: ${URL_SCHEME:-https}://penpot.${DOMAIN}${URL_PORT:-}
       # The frontend's nginx-entrypoint.sh reads the flags too (upstream passes them to every Penpot container):
       # without "disable-admin-console" it routes /admin-console to a penpot-admin-console host and nginx won't start.
       PENPOT_FLAGS: ${PENPOT_FLAGS}

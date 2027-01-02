@@ -63,7 +63,7 @@ def _runtimes() -> dict:
             "runtime": hs.default_runtime(root), "runtime_now": root.get("RUNTIME", "docker"), "move": hs.RUNTIME_MOVE}
 
 
-def _runtime(body: dict, access: str) -> dict[str, str]:
+def _runtime(body: dict, reach: dict[str, str]) -> dict[str, str]:
     """The root .env values for the runtime picked on the page; none picked = as it is."""
     root = hs.load_env_file(hs.BASE_DIR / ".env")
     picked = body.get("runtime")
@@ -73,7 +73,7 @@ def _runtime(body: dict, access: str) -> dict[str, str]:
         raise Problem("Pick Docker or Podman.")
     if problem := hs.runtime_problem(picked):
         raise Problem(f"{problem}.")
-    return hs.machine_env(picked, root, access)
+    return hs.machine_env(picked, root, reach)
 
 
 def _in_stack(stk: stacklib.Stack | None) -> tuple[list[str], dict[str, str]]:
@@ -251,7 +251,8 @@ def setup_options(body: dict) -> dict:
                     "email": stk.email} if stk else None,
         "folders": {k: root.get(k, "") for k in hs.PATH_KEYS},
         "default_folder": str(Path.home() / "homeserver-data"),
-        "domain": "" if hs.EXAMPLE_TEXT.search(domain) or domain == "localhost" else domain,
+        "domain": "" if hs.EXAMPLE_TEXT.search(domain) or domain in ("localhost", hs.LOCAL_NAMES) else domain,
+        "home_problem": hs.home_network_problem(),
     }
 
 
@@ -279,13 +280,14 @@ def _folders(body: dict) -> dict[str, str]:
 
 
 def _domain(body: dict, stk: stacklib.Stack) -> dict[str, str]:
+    """Checks who may reach the server, too. No domain is fine for the home network alone: .local names."""
+    if stacklib.Reach.LAN in stk.reach and (problem := hs.home_network_problem()):
+        raise Problem(f"Home network: {problem}.")
     if hs.reach_env(stk)["ACCESS"] == hs.Access.LOCAL:
         return {}
-    domain = _text(body, "domain").lower()
-    if not domain and stacklib.Reach.DOMAIN not in stk.reach:
-        domain = "localhost"
-    if not re.fullmatch(r"[a-z0-9.-]+", domain) or hs.EXAMPLE_TEXT.search(domain):
-        raise Problem("Enter your domain, like home.mydomain.net.")
+    domain = _text(body, "domain").lower() or ("" if hs.needs_domain(stk) else hs.LOCAL_NAMES)
+    if problem := hs.domain_problem(domain, stk):
+        raise Problem(f"Domain: {problem}.")
     return {"DOMAIN": domain}
 
 
@@ -301,26 +303,27 @@ def setup_preview(body: dict) -> dict:
     """What the answers would run. Writes nothing."""
     stk = _answers(body)
     _folders(body)
-    _domain(body, stk)
-    _runtime(body, hs.reach_env(stk)["ACCESS"])
-    catalog = hs.load_catalog()
-    outside = hs.reach_env(stk)["ACCESS"] != hs.Access.LOCAL
-    base = [s["slug"] for s in _managed() if s.get("tier") == "min" or (outside and s.get("tier") == "expose")]
+    root = {**hs.reach_env(stk), **_domain(body, stk)}
+    root |= _runtime(body, root)
+    domain, catalog = root.get("DOMAIN", ""), hs.load_catalog()
+    base = hs.setup_base(stk, domain)
     plan = stacklib.resolve(stacklib.stack_apps(stk, catalog), hs.APP_FACTS, base=base, skip=stk.remove)
-    return _plan_view(plan, hs.setup_services(stk, plan))
+    before = hs.load_env_file(hs.BASE_DIR / ".env")
+    return {**_plan_view(plan, hs.setup_services(stk, plan, domain)),
+            "notes": hs.reach_notes(stk, {**before, **root}, list(plan.order))}
 
 
 def setup_save(body: dict) -> dict:
     """Write the folders, the root .env, stack.toml and the values typed on the page. `setup --answers` (the "setup"
     command) then writes every other .env and starts the apps."""
     stk = _answers(body)
-    reach = hs.reach_env(stk)
-    root = {**_folders(body), **_domain(body, stk), **reach, **_runtime(body, reach["ACCESS"])}
+    reach = {**hs.reach_env(stk), **_domain(body, stk)}
+    root = {**_folders(body), **reach, **_runtime(body, reach)}
     catalog = hs.load_catalog()
     plan = stacklib.resolve(stacklib.stack_apps(stk, catalog), hs.APP_FACTS, skip=stk.remove)
     _make_folders({k: v for k, v in root.items() if k in hs.PATH_KEYS})
     hs.set_root_env(root)
-    _write_answers(body, hs.setup_services(stk, plan), stacklib.stack_env(stk, catalog))
+    _write_answers(body, hs.setup_services(stk, plan, root.get("DOMAIN", "")), hs.reach_overrides(stk, catalog))
     hs.save_stack(stk)
     return {}
 
@@ -386,7 +389,7 @@ def store_setup(body: dict) -> dict:
     folder, password = _store_folder(body), _text(body, "password")
     exists = (folder / "restic" / "config").is_file()
     data = _folders({"folder": body["data_folder"]}) if body.get("data_folder") else {}
-    runtime = _runtime(body, "")  # the access level, and with it the port, comes from the backup (restore-server)
+    runtime = _runtime(body, {"ACCESS": "internet"})  # the access level, and with it the port, comes from the backup (restore-server)
     hs.RUNTIME = runtime.get("RUNTIME", hs.RUNTIME)  # opening the drive already needs it
     if not exists:
         if not re.fullmatch(r"([0-9A-Za-z]{4}-){5}[0-9A-Za-z]{4}", password):

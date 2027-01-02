@@ -1,4 +1,0 @@
-services:
-  invoiceshelf:
-    security_opt:
-      - label=disable

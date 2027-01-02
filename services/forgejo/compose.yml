@@ -44,7 +44,7 @@ services:
       FORGEJO__database__USER: ${POSTGRES_USER}
       FORGEJO__database__PASSWD: ${POSTGRES_PASSWORD}
       FORGEJO__server__DOMAIN: forgejo.${DOMAIN}
-      FORGEJO__server__ROOT_URL: https://forgejo.${DOMAIN}
+      FORGEJO__server__ROOT_URL: ${URL_SCHEME:-https}://forgejo.${DOMAIN}${URL_PORT:-}
       FORGEJO__server__SSH_PORT: 2223
       FORGEJO__service__DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-true}
       FORGEJO__security__INSTALL_LOCK: "true"

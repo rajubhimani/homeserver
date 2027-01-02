@@ -1,4 +1,0 @@
-services:
-  stirling-pdf-lite:
-    security_opt:
-      - label=disable

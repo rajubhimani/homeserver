@@ -65,7 +65,7 @@ services:
       AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
       # Required since 2026.11: authentik won't start without a base URL (the address nginx-plain serves it on).
-      AUTHENTIK_WEB__BASE_URL: https://authentik.${DOMAIN}
+      AUTHENTIK_WEB__BASE_URL: ${URL_SCHEME:-https}://authentik.${DOMAIN}${URL_PORT:-}
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
     deploy:
       resources:
@@ -98,7 +98,7 @@ services:
       AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
       # Required since 2026.11: authentik won't start without a base URL (the address nginx-plain serves it on).
-      AUTHENTIK_WEB__BASE_URL: https://authentik.${DOMAIN}
+      AUTHENTIK_WEB__BASE_URL: ${URL_SCHEME:-https}://authentik.${DOMAIN}${URL_PORT:-}
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
     deploy:
       resources:

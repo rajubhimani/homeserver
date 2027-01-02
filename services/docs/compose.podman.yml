@@ -1,4 +1,0 @@
-services:
-  docs:
-    security_opt:
-      - label=disable

@@ -116,7 +116,7 @@ services:
     environment:
       APP_ID: ${APP_ID}
       APP_KEY: ${APP_KEY}
-      APP_URL: https://coolify.${DOMAIN}
+      APP_URL: ${URL_SCHEME:-https}://coolify.${DOMAIN}${URL_PORT:-}
       DB_HOST: ${DB_HOST}
       DB_PORT: 5432
       DB_DATABASE: coolify

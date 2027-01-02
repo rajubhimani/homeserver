@@ -110,6 +110,22 @@ def test_preview_writes_nothing_and_save_writes_the_answers(root, monkeypatch):
     assert steps(action="setup") == [["setup", "--answers", str(root / "stack.toml"), "--yes"]] or hs.missing_paths()
 
 
+def test_home_network_without_a_domain_uses_local_names(root, monkeypatch):
+    monkeypatch.setattr(hs, "home_network_problem", lambda: None)
+    body = {**ANSWERS, "folder": str(root / "mine"), "reach": ["lan"], "domain": ""}
+    preview = facts.answer("setup_preview", body)["ok"]
+    assert any("homeserver.local" in n for n in preview["notes"])
+    assert facts.answer("setup_save", body) == {"ok": {}}
+    env = hs.load_env_file(root / ".env")
+    assert (env["ACCESS"], env["DOMAIN"], env["HOME_NETWORK"]) == ("home", "local", "on")
+
+
+def test_home_network_is_refused_on_a_public_address(root, monkeypatch):
+    monkeypatch.setattr(hs, "home_address", lambda: "8.8.8.8")
+    assert "public address" in facts.answer("setup_save", {**ANSWERS, "folder": str(root / "x"), "reach": ["lan"]})["problem"]
+    assert not (root / ".env").exists()
+
+
 def test_setup_keeps_folders_that_are_set_and_apps_changed_by_hand(root):
     hs.set_root_env({"DATA_DIR": "/a", "MEDIA_DIR": "/b", "BACKUP_ROOT": "/c"})
     hs.save_stack(stacklib.Stack(add=["forgejo"], remove=["ntfy"]))

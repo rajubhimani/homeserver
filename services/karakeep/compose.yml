@@ -64,7 +64,7 @@ services:
     environment:
       MEILI_ADDR: http://karakeep-meilisearch:7700
       BROWSER_WEB_URL: http://karakeep-chrome:9222
-      NEXTAUTH_URL: https://karakeep.${DOMAIN}
+      NEXTAUTH_URL: ${URL_SCHEME:-https}://karakeep.${DOMAIN}${URL_PORT:-}
       DATA_DIR: /data
     volumes:
       - ${DATA_ROOT}/data:/data

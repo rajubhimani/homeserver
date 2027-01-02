@@ -13,7 +13,7 @@ services:
       BICHON_ENCRYPT_PASSWORD: ${BICHON_ENCRYPT_PASSWORD}
       # Used in OAuth2 redirect URLs (Microsoft/Google sign-in for an
       # account) — must be the URL your browser actually reaches Bichon on.
-      BICHON_PUBLIC_URL: https://bichon.${DOMAIN}
+      BICHON_PUBLIC_URL: ${URL_SCHEME:-https}://bichon.${DOMAIN}${URL_PORT:-}
     volumes:
       # Named volume, not a service_data/ bind mount: Bichon's Tantivy index
       # + blob store + memdb must sit on a real local filesystem (upstream

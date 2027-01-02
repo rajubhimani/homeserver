@@ -18,7 +18,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      BASE_URL: https://mealie.${DOMAIN}
+      BASE_URL: ${URL_SCHEME:-https}://mealie.${DOMAIN}${URL_PORT:-}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
     volumes:
       - ${DATA_ROOT}/data:/app/data

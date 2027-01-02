@@ -43,7 +43,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?connect_timeout=300
       REDIS_HOST: ${CACHE_HOST}
       REDIS_PORT: 6379
-      ROOT_URL: https://ghostfolio.${DOMAIN}
+      ROOT_URL: ${URL_SCHEME:-https}://ghostfolio.${DOMAIN}${URL_PORT:-}
       # Behind nginx-plain (and Cloudflare in front of that) — needed so
       # the login rate limiter sees the real client IP, not nginx's.
       TRUST_PROXY: "2"

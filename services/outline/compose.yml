@@ -54,13 +54,13 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?sslmode=disable
       PGSSLMODE: disable
       REDIS_URL: redis://${CACHE_HOST}:${CACHE_PORT}
-      URL: https://outline.${DOMAIN}
+      URL: ${URL_SCHEME:-https}://outline.${DOMAIN}${URL_PORT:-}
       PORT: 3000
       FILE_STORAGE: local
       FILE_STORAGE_LOCAL_ROOT_DIR: /var/lib/outline/data
-      OIDC_AUTH_URI: https://authentik.${DOMAIN}/application/o/authorize/
-      OIDC_TOKEN_URI: https://authentik.${DOMAIN}/application/o/token/
-      OIDC_USERINFO_URI: https://authentik.${DOMAIN}/application/o/userinfo/
+      OIDC_AUTH_URI: ${URL_SCHEME:-https}://authentik.${DOMAIN}${URL_PORT:-}/application/o/authorize/
+      OIDC_TOKEN_URI: ${URL_SCHEME:-https}://authentik.${DOMAIN}${URL_PORT:-}/application/o/token/
+      OIDC_USERINFO_URI: ${URL_SCHEME:-https}://authentik.${DOMAIN}${URL_PORT:-}/application/o/userinfo/
     volumes:
       - ${DATA_ROOT}/data:/var/lib/outline/data
     healthcheck:

@@ -38,15 +38,17 @@ data:
     }
 
     # What apps are told about the visitor's address. Read from the address itself, not from a setting, so a container
-    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) is plain http, and keeps its
-    # port, or an app's redirects would lose it; every other address is https with no port.
+    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) and *.local (a home network
+    # without a domain) are plain http, and keep their port, or an app's redirects would lose it. 8444 is the https port
+    # where 443 isn't allowed (rootless Podman). Every other address is https with no port.
     map $host $visitor_scheme {
         default https;
-        ~(^|\.)localhost$ http;
+        ~(^|\.)local(host)?$ http;
     }
     map $http_host $visitor_host {
         default $host;
-        ~*^([a-z0-9-]+\.)*localhost:[0-9]+$ $http_host;
+        ~*^([a-z0-9-]+\.)*local(host)?:[0-9]+$ $http_host;
+        ~:8444$ $http_host;
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
@@ -442,15 +444,17 @@ data:
     }
 
     # What apps are told about the visitor's address. Read from the address itself, not from a setting, so a container
-    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) is plain http, and keeps its
-    # port, or an app's redirects would lose it; every other address is https with no port.
+    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) and *.local (a home network
+    # without a domain) are plain http, and keep their port, or an app's redirects would lose it. 8444 is the https port
+    # where 443 isn't allowed (rootless Podman). Every other address is https with no port.
     map $host $visitor_scheme {
         default https;
-        ~(^|\.)localhost$ http;
+        ~(^|\.)local(host)?$ http;
     }
     map $http_host $visitor_host {
         default $host;
-        ~*^([a-z0-9-]+\.)*localhost:[0-9]+$ $http_host;
+        ~*^([a-z0-9-]+\.)*local(host)?:[0-9]+$ $http_host;
+        ~:8444$ $http_host;
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at
@@ -614,15 +618,17 @@ data:
     }
 
     # What apps are told about the visitor's address. Read from the address itself, not from a setting, so a container
-    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) is plain http, and keeps its
-    # port, or an app's redirects would lose it; every other address is https with no port.
+    # started before ACCESS existed still starts with this file. *.localhost (ACCESS=local) and *.local (a home network
+    # without a domain) are plain http, and keep their port, or an app's redirects would lose it. 8444 is the https port
+    # where 443 isn't allowed (rootless Podman). Every other address is https with no port.
     map $host $visitor_scheme {
         default https;
-        ~(^|\.)localhost$ http;
+        ~(^|\.)local(host)?$ http;
     }
     map $http_host $visitor_host {
         default $host;
-        ~*^([a-z0-9-]+\.)*localhost:[0-9]+$ $http_host;
+        ~*^([a-z0-9-]+\.)*local(host)?:[0-9]+$ $http_host;
+        ~:8444$ $http_host;
     }
 
     # Real client IP for traffic arriving via Cloudflare Tunnel. $remote_addr at

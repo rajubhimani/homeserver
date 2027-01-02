@@ -14,7 +14,7 @@ services:
     environment:
       PUID: 1000
       PGID: 1000
-      APP_URL: https://bookstack.${DOMAIN}
+      APP_URL: ${URL_SCHEME:-https}://bookstack.${DOMAIN}${URL_PORT:-}
       APP_KEY: ${APP_KEY}
       DB_HOST: ${DB_HOST}
       DB_PORT: 3306

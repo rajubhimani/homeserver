@@ -128,7 +128,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      ROOT_URL: https://rocketchat.${DOMAIN}
+      ROOT_URL: ${URL_SCHEME:-https}://rocketchat.${DOMAIN}${URL_PORT:-}
       PORT: "3000"
       DEPLOY_METHOD: docker
       DEPLOY_PLATFORM: compose

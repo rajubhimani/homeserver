@@ -1,4 +1,0 @@
-services:
-  gitlab:
-    security_opt:
-      - label=disable

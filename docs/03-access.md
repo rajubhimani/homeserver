@@ -8,14 +8,38 @@
 
 `ACCESS` in the root `.env` decides who can reach the server. It is separate from the tiers, which decide what runs.
 
-| | `ACCESS=local` | `ACCESS=internet` |
-| --- | --- | --- |
-| **Who** | This machine only | Anyone, through your domain (or your VPN) |
-| **App address** | `http://immich.localhost` | `https://immich.yourdomain.com` |
-| **Shortcut** | `http://localhost/immich` | `https://yourdomain.com/immich` |
-| **`min` tier** | nginx-plain, landing | the same, plus cloudflared and acme |
-| **Ports** | `127.0.0.1` only, also with `dev` | `dev`: every interface; `prod`: `127.0.0.1` and `10.8.0.1` |
-| **Needs internet** | Only to download and update apps | Yes |
+| | `local` | `home` | `private` | `internet` |
+| --- | --- | --- | --- | --- |
+| **Who can open your apps** | This machine | and devices on your home network | and your own devices, from anywhere | Anyone who has the address |
+| **How** | – | The proxy answers on your network | WireGuard or Tailscale | Cloudflare Tunnel |
+| **Domain** | No | Optional | Yes | Yes |
+| **App address** | `http://immich.localhost` | `https://immich.yourdomain.com`, or `http://immich.local` without a domain | `https://immich.yourdomain.com` | `https://immich.yourdomain.com` |
+| **`min` tier adds** | – | acme, or local-names without a domain | acme (and wg-easy for WireGuard) | cloudflared, acme |
+| **Ports open to others** | None | The proxy's, on every IPv4 interface | The proxy's, on the VPN | `dev`: every app's; `prod`: on `10.8.0.1` only |
+
+`make setup` and the web page ask this and set it for you. `HOME_NETWORK=on` adds the home network to `private` or `internet`.
+
+### Home network
+
+- **Without a domain** (`DOMAIN=local`), open `http://homeserver.local` on any device; apps are at `http://<app>.local`. [local-names](services/local-names.md) answers for those names, so there is nothing to set up on the devices.
+- **There is no https without a domain.** Anyone on your Wi-Fi could read what you send, and some apps refuse: Vaultwarden's web vault doesn't work on other devices.
+- **With a domain** you get https from [acme](services/acme.md). Give this machine a fixed address in your router and add a DNS record `*.yourdomain.com` → that address ("DNS only" at Cloudflare).
+- **Only the proxy answers other devices.** Every other port stays on `127.0.0.1`.
+- **On a laptop,** "home network" means whatever network it is on, such as a café's. Use `local` or `private` there.
+- **Setup refuses a machine with a public IPv4 address,** because "home" would then be the internet.
+- **Firewall:** setup shows the `ufw` command. Docker's ports get past `ufw` anyway ([09](09-firewall.md)); Podman's under your own user don't.
+- **Podman under your own user** may not use ports 80 and 443, so addresses end in `:8180` (http) or `:8444` (https).
+
+### Private network
+
+Your domain's DNS record points to an address that only VPN devices can reach. Setup prints the record and, for Tailscale, the commands to run.
+
+- **WireGuard** runs here as [wg-easy](services/wg-easy.md). It needs root on the host, so with Podman choose Tailscale.
+- **Tailscale** you install yourself on this machine and your devices ([03b](03b-tailscale.md)).
+
+**Checked so far (2027-01-02):** on rootless Podman, the home network without a domain (the landing page, Vaultwarden and Miniflux open through the proxy at the machine's own address, and the names are found) and with one (https on 8444, with a test certificate). Only from the server itself, not yet from a phone. With Docker only the settings and port lists are tested. The private level, and a certificate from Let's Encrypt at home, have not been tried yet.
+
+### Good to know
 
 - **The example config starts as `local`.** A root `.env` without `ACCESS` counts as `internet`, so a server from before this setting keeps its tunnel.
 - **Shortcuts redirect** to the app's own address: some apps, such as Immich, can't run under a path. Every app on the landing page has one, some with a friendlier name (`photos`, `files`, `passwords`, `movies`; `shortcuts` in `services.json`). On the internet they work only if the bare domain is routed to `nginx-plain`.
@@ -23,13 +47,11 @@
 - **Browsers trust `*.localhost` without HTTPS**, so Vaultwarden's web vault works there.
 - **A headless server** has no browser of its own: use `internet`, or set `PROXY_PORT=8180`, run `ssh -L 8180:127.0.0.1:8180 <server>` on your computer and open `http://localhost:8180` there.
 
-**Checked in local mode so far (2026-12-31):** the landing page, Vaultwarden, Immich and Nextcloud. Other apps start, but those with `https://<app>.${DOMAIN}` fixed in their compose file still build public links, and apps behind Authentik's login are not adapted yet.
+**Checked in local mode so far (2026-12-31):** the landing page, Vaultwarden, Immich and Nextcloud. Other apps start, and since 2027-01-02 nearly every app takes its own address from `ACCESS`, but most have not been tried without https. Apps behind Authentik's login are not adapted yet.
 
-There is no level for other devices at home yet; use Tailscale (below) for that.
+## Setting it up by hand
 
-## Reaching it from other devices
-
-With `ACCESS=internet`, choose based on your goal:
+To reach the server from anywhere, choose based on your goal:
 
 ```mermaid
 flowchart LR

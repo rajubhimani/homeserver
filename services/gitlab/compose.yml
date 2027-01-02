@@ -7,7 +7,7 @@ services:
     env_file: .env
     environment:
       GITLAB_OMNIBUS_CONFIG: |
-        external_url 'https://gitlab.${DOMAIN}'
+        external_url '${URL_SCHEME:-https}://gitlab.${DOMAIN}${URL_PORT:-}'
         gitlab_rails['gitlab_ssh_host'] = 'gitlab.${DOMAIN}'
         gitlab_rails['gitlab_shell_ssh_port'] = ${GITLAB_SSH_PORT:-2224}
         gitlab_rails['gitlab_signup_enabled'] = ${SIGNUP_ENABLED:-false}

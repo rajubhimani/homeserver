@@ -52,6 +52,10 @@ data:
           "tier": "expose"
         },
         {
+          "slug": "local-names",
+          "tier": "expose"
+        },
+        {
           "slug": "nginx-plain",
           "tier": "min"
         },
@@ -162,6 +166,7 @@ data:
         {
           "slug": "vaultwarden",
           "tier": "core",
+          "needs_https": true,
           "shortcuts": [
             "passwords"
           ],

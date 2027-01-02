@@ -41,7 +41,7 @@ services:
       N8N_HOST: n8n.${DOMAIN}
       N8N_PROTOCOL: https
       N8N_PORT: 5678
-      WEBHOOK_URL: https://n8n.${DOMAIN}/
+      WEBHOOK_URL: ${URL_SCHEME:-https}://n8n.${DOMAIN}${URL_PORT:-}/
     volumes:
       - ${DATA_ROOT}/data:/home/node/.n8n
     healthcheck:

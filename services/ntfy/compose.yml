@@ -10,7 +10,7 @@ services:
     command: serve
     env_file: .env
     environment:
-      NTFY_BASE_URL: https://ntfy.${DOMAIN}
+      NTFY_BASE_URL: ${URL_SCHEME:-https}://ntfy.${DOMAIN}${URL_PORT:-}
       NTFY_BEHIND_PROXY: "true"
       NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
       NTFY_AUTH_FILE: /var/lib/ntfy/auth.db

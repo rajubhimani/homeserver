@@ -204,7 +204,8 @@ def nginx_redirects() -> list[tuple[str, str, int]]:
         names = re.search(r"server_name\s+([^;]+);", block)
         ret = re.search(r"^\s*return (30[1278]) https://([^$/\s]+(?:\$\{DOMAIN\})?)\$request_uri;", block, re.M)
         if names and ret and "set $upstream" not in block:
-            out += [(h, ret.group(2), int(ret.group(1))) for h in names.group(1).split()]
+            out += [(h, ret.group(2), int(ret.group(1))) for h in names.group(1).split()
+                    if "${DOMAIN}" in h]  # not homeserver.local: a name only home devices know
     return out
 
 

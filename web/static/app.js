@@ -289,19 +289,33 @@ async function setupPage(show) {
   }
 
   function reach() {
-    const domain = h("input", { type: "text", value: a.domain, placeholder: "home.mydomain.net", autocapitalize: "off" });
-    const field = h("label", { class: "field" }, h("span", {}, "Your domain"), domain);
-    const sync = () => { field.hidden = !a.reach.some((r) => r !== "home"); };
-    const option = (id, label, hint) => check(label, a.reach.includes(id), (e) => { toggle(a.reach, id, e.target.checked); sync(); }, hint);
+    const on = { lan: a.reach.includes("lan"), private: a.reach.some((r) => ["vpn", "tailscale"].includes(r)), domain: a.reach.includes("domain") };
+    let vpn = a.reach.includes("tailscale") || (!on.private && a.runtime === "podman") ? "tailscale" : "vpn"; // WireGuard here needs root
+    const domain = h("input", { type: "text", value: a.domain, placeholder: "home.mydomain.net", autocapitalize: "off", spellcheck: "false" });
+    const hint = h("span", { class: "muted small" });
+    const field = h("label", { class: "field" }, h("span", {}, "Your domain"), domain, hint);
+    const kinds = h("fieldset", { class: "indent" }, h("legend", { class: "muted small" }, "Which VPN?"),
+      radio("vpn", "vpn", "WireGuard", vpn === "vpn", () => { vpn = "vpn"; }, a.runtime === "podman" ? "Probably won't start with Podman under your own user." : "Runs on this server."),
+      radio("vpn", "tailscale", "Tailscale", vpn === "tailscale", () => { vpn = "tailscale"; }, "You install it on this computer and your devices."));
+    const sync = () => {
+      kinds.hidden = !on.private;
+      field.hidden = !on.lan && !on.private && !on.domain;
+      hint.textContent = on.private || on.domain ? "A domain you own, managed at Cloudflare."
+        : "Optional. With a domain at Cloudflare your apps get https. Without one they are at addresses like immich.local, without https.";
+    };
+    const option = (id, label, text) => check(label, on[id], (e) => { on[id] = e.target.checked; sync(); }, text);
     sync();
-    return { title: "How will you reach it?",
-      body: [h("fieldset", {}, option("home", "On this computer only", "No domain or internet needed."),
-        option("domain", "From anywhere, through my domain", "Uses a Cloudflare Tunnel."),
-        option("vpn", "Privately from anywhere", "Uses a WireGuard VPN.")), field],
+    return { title: "Who can open your apps?",
+      body: [h("p", {}, "This computer always can. Tick who else may, or nothing to keep it to this computer."),
+        h("fieldset", {}, option("lan", "My home network", "Phones and laptops on your Wi-Fi."),
+          option("private", "My private network (VPN)", "Only devices you add, from anywhere."), kinds,
+          option("domain", "The internet", "Anyone with the address, so each app's login matters. Uses a Cloudflare Tunnel.")), field],
       go() {
-        a.domain = domain.value.trim();
-        if (!a.reach.length) throw new Error("Pick at least one.");
-        if (a.reach.includes("domain") && !a.domain) throw new Error("Enter your domain.");
+        if (on.lan && o.home_problem) throw new Error(`Home network: ${o.home_problem}.`);
+        a.reach = [on.lan && "lan", on.private && vpn, on.domain && "domain"].filter(Boolean);
+        a.domain = a.reach.length ? domain.value.trim() : "";
+        if ((on.private || on.domain) && !a.domain) throw new Error("Enter your domain. The VPN and the internet need one.");
+        if (!a.reach.length) a.reach = ["home"];
       } };
   }
 
@@ -349,6 +363,7 @@ async function setupPage(show) {
       body: [h("div", { class: "card" }, h("h3", {}, `${p.apps.length} apps`),
         h("ul", {}, p.apps.map((x) => h("li", {}, x.name, x.why !== "chosen" && h("span", { class: "muted" }, ` (${x.why})`)))),
         p.others.length > 0 && h("p", { class: "muted small" }, `Also runs: ${p.others.join(", ")}`), memoryLine(p)),
+        p.notes.length > 0 && h("div", { class: "card" }, h("h3", {}, "For your other devices"), h("ul", {}, p.notes.map((n) => h("li", {}, n)))),
         h("p", {}, "Passwords are made for you. The first start downloads every app, which can take a while."),
         fields.length > 0 && h("h3", {}, "Values only you have"), ...fields],
       async go() {

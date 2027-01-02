@@ -13,6 +13,7 @@ import homeserver as hs
 
 DOCKER = {"RUNTIME": "docker", "DOCKER_SOCKET": "/var/run/docker.sock", "PROXY_PORT": ""}
 PODMAN = {"RUNTIME": "podman", "DOCKER_SOCKET": "/run/user/1000/podman/podman.sock"}
+LOCAL = {"ACCESS": "local"}
 
 
 @pytest.fixture
@@ -24,17 +25,17 @@ def user(monkeypatch):
 
 
 def test_choosing_podman_sets_its_socket_and_a_port_it_may_use(user):
-    assert hs.runtime_env("podman", DOCKER, "local") == {**PODMAN, "PROXY_PORT": "8180"}
-    assert hs.runtime_env("podman", DOCKER, "internet") == PODMAN  # never port 80 there
-    assert hs.runtime_env("podman", {**DOCKER, "PROXY_PORT": "9000"}, "local") == PODMAN
+    assert hs.runtime_env("podman", DOCKER, LOCAL) == {**PODMAN, "PROXY_PORT": "8180"}
+    assert hs.runtime_env("podman", DOCKER, {"ACCESS": "internet", "DOMAIN": "home.test"}) == PODMAN  # never port 80 there
+    assert hs.runtime_env("podman", {**DOCKER, "PROXY_PORT": "9000"}, LOCAL) == PODMAN
 
 
 def test_choosing_docker_again_goes_back_to_its_socket(user):
-    assert hs.runtime_env("docker", PODMAN, "local") == {k: DOCKER[k] for k in ("RUNTIME", "DOCKER_SOCKET")}
+    assert hs.runtime_env("docker", PODMAN, LOCAL) == {k: DOCKER[k] for k in ("RUNTIME", "DOCKER_SOCKET")}
 
 
 def test_a_socket_set_by_hand_is_kept(user):
-    assert "DOCKER_SOCKET" not in hs.runtime_env("podman", {**PODMAN, "DOCKER_SOCKET": "/mine.sock"}, "local")
+    assert "DOCKER_SOCKET" not in hs.runtime_env("podman", {**PODMAN, "DOCKER_SOCKET": "/mine.sock"}, LOCAL)
 
 
 def test_the_default_is_the_one_that_works(monkeypatch):
@@ -119,3 +120,21 @@ def test_both_runtimes_networks_are_understood(monkeypatch, net):
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(
         returncode=0, stdout="web\n" if "ls" in cmd else json.dumps([net])))
     assert hs.container_subnets("any") == {"web": ["10.89.0.0/24"]}
+
+
+def test_home_network_under_podman_gets_ports_it_may_use(user):
+    names = {"ACCESS": "home", "HOME_NETWORK": "on", "DOMAIN": "local"}
+    assert hs.runtime_env("podman", DOCKER, names)["PROXY_PORT"] == "8180"
+    own = hs.runtime_env("podman", DOCKER, {**names, "DOMAIN": "home.test"})
+    assert own["HTTPS_PORT"] == "8444" and "PROXY_PORT" not in own
+    assert not {"PROXY_PORT", "HTTPS_PORT"} & set(hs.runtime_env("docker", DOCKER, names))
+
+
+def test_podman_override_covers_every_container_and_docker_has_none(monkeypatch):
+    monkeypatch.setattr(hs, "BACKEND", SimpleNamespace(compose_config=lambda files, env: {"services": {"app": {}, "app-db": {}}}))
+    monkeypatch.setattr(hs, "compose_env", lambda service: {})
+    monkeypatch.setattr(hs, "RUNTIME", "podman")
+    override = [f for f in hs.compose_files("miniflux", "prod") if f.name.startswith("homeserver-podman-")]
+    assert override and override[0].read_text().count("label=disable") == 2
+    monkeypatch.setattr(hs, "RUNTIME", "docker")
+    assert not [f for f in hs.compose_files("miniflux", "prod") if "podman" in f.name]

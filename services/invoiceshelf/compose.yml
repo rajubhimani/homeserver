@@ -19,7 +19,7 @@ services:
       DB_DATABASE: ${MYSQL_DATABASE}
       DB_USERNAME: ${MYSQL_USER}
       DB_PASSWORD: ${MYSQL_PASSWORD}
-      APP_URL: https://invoiceshelf.${DOMAIN}
+      APP_URL: ${URL_SCHEME:-https}://invoiceshelf.${DOMAIN}${URL_PORT:-}
       APP_KEY: ${APP_KEY}
       # The image's own default .env ships a blank SANCTUM_STATEFUL_DOMAIN
       # (singular — not a real Laravel Sanctum config key, so it's silently

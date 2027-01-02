@@ -77,6 +77,7 @@ links — hover (or tap-and-hold on mobile) any name for what it does and what i
 
 [Cloudflare Tunnel](docs/services/cloudflared.md "Public HTTPS access, no open ports — replaces Port forwarding") ·
 [acme](docs/services/acme.md "Own Let's Encrypt wildcard certificate for nginx-plain, renewed automatically — replaces Manual certificate renewal") ·
+[local-names](docs/services/local-names.md "Lets devices on your home network open http://immich.local without a domain — replaces Editing hosts files") ·
 [nginx-plain](docs/04-nginx.md "Reverse proxy, default — replaces Manual nginx config") ·
 Nginx Proxy Manager (optional, UI-based reverse proxy — see [04 — Nginx](docs/04-nginx.md)) ·
 [ClamAV](docs/services/clamav.md "Antivirus scanning daemon backing Nextcloud's files_antivirus app. No UI of its own.") ·
@@ -174,7 +175,7 @@ Quick links for day-to-day use once the stack is running.
 
 ```bash
 # Service tiers — MIN ⊂ CORE ⊂ ALL
-uv run homeserver.py dev up min          # proxy and landing page (plus cloudflared and acme with ACCESS=internet)
+uv run homeserver.py dev up min          # proxy and landing page (plus what ACCESS needs: tunnel, certificates, names)
 uv run homeserver.py dev up core         # min + nextcloud
 uv run homeserver.py dev up all          # everything (core + all extra services)
 
@@ -217,6 +218,7 @@ uv run homeserver.py prod up all
     ├── nginx/                 ← optional: Nginx Proxy Manager
     ├── cloudflared/
     ├── acme/              ← Let's Encrypt wildcard certificate, auto-renewed
+    ├── local-names/       ← .local names for the home network, without a domain
     ├── landing/
     ├── nextcloud/
     ├── onlyoffice/

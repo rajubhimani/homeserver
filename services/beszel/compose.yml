@@ -8,7 +8,7 @@ services:
           memory: 256M
     restart: unless-stopped
     environment:
-      APP_URL: https://beszel.${DOMAIN}
+      APP_URL: ${URL_SCHEME:-https}://beszel.${DOMAIN}${URL_PORT:-}
       # Remaining vars below are image defaults — not previously set, no
       # behavior change
       CHECK_UPDATES: "false"

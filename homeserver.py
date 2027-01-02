@@ -283,6 +283,8 @@ class Access(StrEnum):
     """Who can reach this server (ACCESS in the root .env). It decides addresses and port binding, not which apps run."""
 
     LOCAL = "local"  # this machine only: http://<app>.localhost, every port on 127.0.0.1, no domain or internet needed
+    HOME = "home"  # devices on the home network: https://<app>.<DOMAIN>, or http://<app>.local with DOMAIN=local
+    PRIVATE = "private"  # the user's own devices through a VPN: https://<app>.<DOMAIN>, no tunnel
     INTERNET = "internet"  # the domain: https://<app>.<DOMAIN>, through the Cloudflare Tunnel (or the VPN)
 
     __repr__ = str.__repr__
@@ -302,20 +304,38 @@ except ValueError:
 LOCAL_ACCESS = ACCESS is Access.LOCAL
 # Local apps live under *.localhost, which browsers resolve to this machine and trust without HTTPS.
 DOMAIN = "localhost" if LOCAL_ACCESS else _ROOT_ENV.get("DOMAIN", "yourdomain.com")
+LOCAL_NAMES = "local"  # DOMAIN=local: no domain of one's own, services/local-names answers for <app>.local
+
+
+def plain_http(access: Access, domain: str) -> bool:
+    """Whether apps are on plain http: on this machine, and with .local names, which can't have a certificate."""
+    return access is Access.LOCAL or (access is Access.HOME and domain == LOCAL_NAMES)
+
+
+PLAIN_HTTP = plain_http(ACCESS, DOMAIN)
+# Whether the proxy, and only the proxy, also answers devices on the home network. Can go together with the VPN or
+# the tunnel (HOME_NETWORK=on).
+HOME_NETWORK = ACCESS is Access.HOME or (not LOCAL_ACCESS and _ROOT_ENV.get("HOME_NETWORK", "").strip().lower() == "on")
 # The host port nginx-plain answers on. Local addresses carry it unless it is 80; the domain's never do (the tunnel
 # reaches nginx-plain inside Docker).
-PROXY_PORT = _ROOT_ENV.get("PROXY_PORT", "").strip() or ("80" if LOCAL_ACCESS else "8180")
+PROXY_PORT = _ROOT_ENV.get("PROXY_PORT", "").strip() or ("80" if PLAIN_HTTP else "8180")
+# Where home and VPN devices reach the proxy over https. Not 443 only where that port isn't allowed (rootless Podman).
+HTTPS_PORT = _ROOT_ENV.get("HTTPS_PORT", "").strip() or "443"
 if not (PROXY_PORT.isdigit() and 1 <= int(PROXY_PORT) <= 65535):
     print(f"PROXY_PORT={PROXY_PORT!r} in .env: needs a port number (1-65535)", file=sys.stderr)
     sys.exit(1)
-URL_SCHEME = "http" if LOCAL_ACCESS else "https"
-URL_PORT = f":{PROXY_PORT}" if LOCAL_ACCESS and PROXY_PORT != "80" else ""
+if not (HTTPS_PORT.isdigit() and 1 <= int(HTTPS_PORT) <= 65535):
+    print(f"HTTPS_PORT={HTTPS_PORT!r} in .env: needs a port number (1-65535)", file=sys.stderr)
+    sys.exit(1)
+URL_SCHEME = "http" if PLAIN_HTTP else "https"
+URL_PORT = (f":{PROXY_PORT}" if PLAIN_HTTP and PROXY_PORT != "80"
+            else f":{HTTPS_PORT}" if ACCESS in (Access.HOME, Access.PRIVATE) and not PLAIN_HTTP and HTTPS_PORT != "443" else "")
 RUNTIME = _ROOT_ENV.get("RUNTIME", "docker")
 RUNTIMES = {"docker": "Docker", "podman": "Podman"}
 # Packs and unpacks volumes. The full name: Podman doesn't guess docker.io for a short one without a terminal.
 HELPER_IMAGE = "docker.io/library/alpine:3.21"
 # dev or prod for the commands that take no env argument (check-config, env, start, stop, add, remove, setup).
-HOMESERVER_ENV_DEFAULT = "prod" if LOCAL_ACCESS else _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
+HOMESERVER_ENV_DEFAULT = "prod" if ACCESS is not Access.INTERNET else _ROOT_ENV.get("HOMESERVER_ENV") or "dev"
 # WG_TUNNEL=off (root .env): this machine doesn't run the WireGuard VPN (a laptop/dev box next to the 24/7 server).
 # wg-easy then behaves like a manual-tier service, prod never asks to start it, and services start without their
 # 10.8.0.1 port mapping. Default on = the server's behaviour. Always off with ACCESS=local.
@@ -466,11 +486,20 @@ _SERVICES_DATA = load_services_json(BASE_DIR / "services.json")
 # Firefly's compose.yml, while Browser Hub is a virtual card for a bundle.
 # Only entries with their own services/<slug>/ directory belong in lifecycle
 # commands; the landing page still renders every entry from services.json.
+def expose_needed(slug: str, access: Access, domain: str) -> bool:
+    """Which of the "expose" services an access level needs: the tunnel, certificates, or .local names."""
+    if slug == "cloudflared":
+        return access is Access.INTERNET
+    if slug == "local-names":
+        return access is Access.HOME and domain == LOCAL_NAMES
+    return not plain_http(access, domain)
+
+
 def effective_tier(entry: dict) -> str | None:
     """The tier the lifecycle commands use: services.json's, except wg-easy is manual while WG_TUNNEL=off, and the
-    "expose" services (tunnel, certificates) belong to min with ACCESS=internet and are manual without it."""
+    "expose" services (tunnel, certificates, .local names) belong to min where ACCESS needs them, else manual."""
     if entry.get("tier") == "expose":
-        return "manual" if LOCAL_ACCESS else "min"
+        return "min" if expose_needed(entry["slug"], ACCESS, DOMAIN) else "manual"
     if entry.get("slug") == "wg-easy" and not WG_TUNNEL:
         return "manual"
     return entry.get("tier")
@@ -1109,7 +1138,7 @@ def run_restic(args: list[str], mounts: list[storelib.Mount], password: str,
            "-e", "RESTIC_PASSWORD", "-e", f"RESTIC_REPOSITORY={storelib.REPO_MOUNT}", "-e", "RESTIC_PROGRESS_FPS=0.2",
            "-v", f"{storelib.CACHE_VOLUME}:/root/.cache/restic"]
     if RUNTIME == "podman":
-        cmd += ["--security-opt", "label=disable"]  # SELinux: the same reason as every compose.podman.yml
+        cmd += ["--security-opt", "label=disable"]  # SELinux: the same reason as _without_selinux_labels
     for m in mounts:
         cmd += ["-v", m.arg()]
     # '-e RESTIC_PASSWORD' without a value: taken from this process's environment, never visible in `ps`.
@@ -1538,19 +1567,25 @@ def find_orphaned_volumes(service: str) -> list[str]:
 
 def compose_files(service: str, env: str) -> list[Path]:
     d = SERVICES_DIR / service
-    if LOCAL_ACCESS:
-        env = "prod"  # dev publishes ports on every interface; local means 127.0.0.1 only, whatever was typed
+    if ACCESS is not Access.INTERNET:
+        env = "prod"  # dev publishes every app's port on every interface; here only the proxy may answer others
     files = [d / base_file(service)]
     env_file = d / f"compose.{env}.yml"
     if env_file.is_file():
         files.append(env_file)
     if RUNTIME == "podman":
-        podman_file = d / "compose.podman.yml"
+        podman_file = d / "compose.podman.yml"  # only what really differs (nginx-plain's DNS address)
         if podman_file.is_file():
             files.append(podman_file)
+        if labels := _without_selinux_labels(service, files):
+            files.append(labels)
     sizing = _sizing_override(service, files)
     if sizing:
         files.append(sizing)
+    if service == "nginx-plain" and (ports := proxy_ports()):
+        path = Path(tempfile.gettempdir()) / "homeserver-proxy-ports.yml"
+        path.write_text("services:\n  nginx-plain:\n    ports: !override\n" + "".join(f'      - "{p}"\n' for p in ports))
+        files.append(path)
     if env == "prod" and (not WG_TUNNEL or (NO_WG_START and not wg_tunnel_up() and not nonlocal_bind_enabled())):
         no_wg = _without_tunnel_ports(service, files)
         if no_wg:
@@ -1604,6 +1639,31 @@ def _sizing_override(service: str, files: list[Path]) -> Path | None:
     return path
 
 
+def _without_selinux_labels(service: str, files: list[Path]) -> Path | None:
+    """Podman on a system with SELinux (Fedora) keeps containers out of the user's own folders, which every app here
+    mounts. A throwaway override turns that off for every container of the service, so none can be forgotten."""
+    services = BACKEND.compose_config(files, {**os.environ, **compose_env(service)}).get("services", {})
+    if not services:
+        return None
+    path = Path(tempfile.gettempdir()) / f"homeserver-podman-{service}.yml"
+    path.write_text("services:\n" + "".join(f"  {name}:\n    security_opt:\n      - label=disable\n" for name in services))
+    return path
+
+
+def proxy_ports() -> list[str]:
+    """Where the proxy answers, when that isn't just what its compose files say: also the home network, and https on
+    the VPN's address. 0.0.0.0 and not this machine's own address, which can change and would then stop the proxy
+    from starting; it leaves IPv6 out, where home devices often have a public address."""
+    if LOCAL_ACCESS or (ACCESS is Access.INTERNET and not HOME_NETWORK):
+        return []
+    if PLAIN_HTTP:
+        return [f"0.0.0.0:{PROXY_PORT}:80"]
+    ports = [f"127.0.0.1:{PROXY_PORT}:80", f"10.8.0.1:{PROXY_PORT}:80"]
+    if HTTPS_PORT != "8443":
+        ports += ["127.0.0.1:8443:443", "10.8.0.1:8443:443"]
+    return [*ports, f"{'0.0.0.0' if HOME_NETWORK else '10.8.0.1'}:{HTTPS_PORT}:443"]
+
+
 def _without_tunnel_ports(service: str, files: list[Path]) -> Path | None:
     """wg-easy is off and 10.8.0.1 can't be bound: write a throwaway override
     that drops every 10.8.0.1 port mapping (the 127.0.0.1 ones stay), so the
@@ -1626,7 +1686,7 @@ def _without_tunnel_ports(service: str, files: list[Path]) -> Path | None:
         return None
     path = Path(tempfile.gettempdir()) / f"homeserver-no-wg-{service}.yml"
     path.write_text("\n".join(lines) + "\n")
-    if not LOCAL_ACCESS:  # local never has the tunnel: nothing to report
+    if ACCESS is Access.INTERNET or WG_TUNNEL:  # otherwise nobody expects the tunnel: nothing to report
         info(f"{'WG_TUNNEL=off' if not WG_TUNNEL else 'wg-easy is off'}: {service} starts without its 10.8.0.1 port mapping(s)")
     return path
 
@@ -1658,6 +1718,7 @@ def compose_env(service: str) -> dict[str, str]:
     env["URL_SCHEME"] = URL_SCHEME
     env["URL_PORT"] = URL_PORT
     env["PROXY_PORT"] = PROXY_PORT
+    env["HTTPS_PORT"] = HTTPS_PORT
     env["HOMESERVER_SUBNET"] = HOMESERVER_SUBNET
     env["BROWSER_NET"] = browser_net()
     env["HOMESERVER_GATEWAY"] = network_gateway()
@@ -1684,9 +1745,9 @@ def shortcut_urls() -> dict[str, str]:
 
 
 def write_shortcuts() -> None:
-    """The map nginx-plain's bare-domain block reads ($shortcut_url). Local: any other path opens the landing page."""
+    """The map nginx-plain's bare-domain block reads ($shortcut_url). Not on the internet: any other path opens the landing page."""
     lines = ["# Written by homeserver.py from services.json at every nginx-plain start"]
-    if LOCAL_ACCESS:
+    if ACCESS is not Access.INTERNET:
         lines.append(f'default "{URL_SCHEME}://status.{DOMAIN}{URL_PORT}/";')
     lines += [f'"~*^/{re.escape(name)}/?$" "{url}";' for name, url in shortcut_urls().items()]
     path = data_root_for("nginx-plain") / "shortcuts" / "shortcuts.map"
@@ -1709,7 +1770,7 @@ def stop_proxy_conflict(service: str, env: str) -> None:
     else:
         return
     names = BACKEND.running_container_names()
-    if any(re.match(rf"^{re.escape(conflict)}(-|$)", n) for n in names):
+    if any(re.match(rf"^{re.escape(conflict)}(-|$)", n) and not n.startswith(f"{service}-") and n != service for n in names):
         warn(f"Stopping {conflict} — only one proxy can run at a time...")
         do_down(conflict, env, None, no_backup=True)
         print()
@@ -3555,9 +3616,11 @@ def do_up(service: str, env: str, profile: str | None, exclude: list[str] | None
     # likely the user's own web server.
     if service == "nginx-plain" and not LOCAL_ACCESS and DOMAIN == "localhost":
         warn("DOMAIN is localhost but ACCESS is internet: set your domain, or ACCESS=local, in the root .env")
-    if service == "nginx-plain" and LOCAL_ACCESS and local_port_taken(int(PROXY_PORT)):
-        error(f"Port {PROXY_PORT} is already used by another program on this machine: stop it, or set "
-              f"PROXY_PORT=8180 in the root .env (apps then open at http://<app>.localhost:8180)")
+    key, port = ("PROXY_PORT", PROXY_PORT) if PLAIN_HTTP or not HOME_NETWORK else ("HTTPS_PORT", HTTPS_PORT)
+    if service == "nginx-plain" and (LOCAL_ACCESS or HOME_NETWORK) and local_port_taken(int(port)):
+        other = "8180" if key == "PROXY_PORT" else "8444"
+        error(f"Port {port} is already used by another program on this machine: stop it, or set "
+              f"{key}={other} in the root .env (apps then open at {URL_SCHEME}://<app>.{DOMAIN}:{other})")
         return False
 
     files = compose_files(service, env)
@@ -4813,21 +4876,26 @@ def low_ports_blocked() -> bool:
         return os.getuid() != 0
 
 
-def runtime_env(runtime: str, root: dict[str, str], access: str) -> dict[str, str]:
-    """The root .env values that follow from the choice. A socket set by hand for the same runtime is kept."""
+def runtime_env(runtime: str, root: dict[str, str], reach: dict[str, str]) -> dict[str, str]:
+    """The root .env values that follow from the choice. A socket set by hand for the same runtime is kept. `reach`:
+    the ACCESS, HOME_NETWORK and DOMAIN being written, which decide the ports."""
     if runtime not in RUNTIMES:
         raise stacklib.StackError(f"RUNTIME must be one of {', '.join(RUNTIMES)}")
     values = {"RUNTIME": runtime}
     if root.get("RUNTIME", "docker") != runtime or not root.get("DOCKER_SOCKET"):
         values["DOCKER_SOCKET"] = podman_socket() if runtime == "podman" else "/var/run/docker.sock"
-    if runtime == "podman" and access == Access.LOCAL and not root.get("PROXY_PORT") and low_ports_blocked():
-        values["PROXY_PORT"] = "8180"
+    if runtime == "podman" and low_ports_blocked():
+        plain = plain_http(access_level(reach), reach.get("DOMAIN", ""))
+        if plain and not root.get("PROXY_PORT"):
+            values["PROXY_PORT"] = "8180"
+        if not plain and reach.get("HOME_NETWORK") == "on" and not root.get("HTTPS_PORT"):
+            values["HTTPS_PORT"] = "8444"
     return values
 
 
-def machine_env(runtime: str, root: dict[str, str], access: str) -> dict[str, str]:
+def machine_env(runtime: str, root: dict[str, str], reach: dict[str, str]) -> dict[str, str]:
     """What setup works out for this machine: the runtime's settings and a subnet nothing else uses."""
-    return {**runtime_env(runtime, root, access), **subnet_env(runtime, root)}
+    return {**runtime_env(runtime, root, reach), **subnet_env(runtime, root)}
 
 
 def default_runtime(root: dict[str, str]) -> str:
@@ -5574,9 +5642,119 @@ def _ask_one_folder(question: str) -> dict[str, str]:
 
 def reach_env(stk: stacklib.Stack) -> dict[str, str]:
     """The root .env values that follow from who uses the server and how it is reached."""
-    outside = {stacklib.Reach.DOMAIN, stacklib.Reach.VPN} & set(stk.reach)
-    return {"HOMESERVER_USERS": str(stk.users), "ACCESS": str(Access.INTERNET if outside else Access.LOCAL),
+    reach = set(stk.reach)
+    access = (Access.INTERNET if stacklib.Reach.DOMAIN in reach
+              else Access.PRIVATE if reach & {stacklib.Reach.VPN, stacklib.Reach.TAILSCALE}
+              else Access.HOME if stacklib.Reach.LAN in reach else Access.LOCAL)
+    return {"HOMESERVER_USERS": str(stk.users), "ACCESS": str(access),
+            "HOME_NETWORK": "on" if stacklib.Reach.LAN in reach else "off",
             "WG_TUNNEL": "on" if stacklib.Reach.VPN in stk.reach else "off", "HOMESERVER_ENV": "prod"}
+
+
+def needs_domain(stk: stacklib.Stack) -> bool:
+    """A VPN and the tunnel need a real domain. The home network alone can do with .local names."""
+    return bool({stacklib.Reach.DOMAIN, stacklib.Reach.VPN, stacklib.Reach.TAILSCALE} & set(stk.reach))
+
+
+def domain_problem(domain: str, stk: stacklib.Stack) -> str | None:
+    if domain == LOCAL_NAMES and not needs_domain(stk):
+        return None
+    if EXAMPLE_TEXT.search(domain) or not re.fullmatch(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", domain):
+        return "use a domain name you own, like home.mydomain.net"
+    if domain.endswith((".local", ".localhost")):
+        return f"{domain} can't be a domain of your own"
+    return None
+
+
+def home_address() -> str | None:
+    """This machine's IPv4 address on the network its default route uses. Sends nothing: connecting a UDP socket only
+    makes the system choose an address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return None
+
+
+def own_names_need_hosts(nsswitch: Path = Path("/etc/nsswitch.conf")) -> bool:
+    """Whether this machine can't open its own .local names: systemd-resolved ignores answers that come from the same
+    machine. Avahi's lookup (mdns in nsswitch.conf) and macOS take them."""
+    try:
+        line = next(ln for ln in nsswitch.read_text(encoding="utf-8").splitlines() if ln.startswith("hosts:"))
+    except (OSError, StopIteration):
+        return False
+    return "mdns" not in line
+
+
+def local_hosts_line() -> str:
+    """The /etc/hosts line for this machine itself: every name services/local-names answers for the other devices."""
+    apps = {e.get("sub") or e["slug"] for e in _SERVICES_DATA["services"] if e.get("category")}
+    return "127.0.0.1 " + " ".join(f"{n}.local" for n in sorted(apps | {"status", "homeserver"}))
+
+
+def home_network_problem() -> str | None:
+    import ipaddress
+    addr = home_address()
+    if addr and not ipaddress.ip_address(addr).is_private:
+        return (f"this machine has a public address ({addr}), so \"home network\" would open it to the internet: "
+                "use the VPN or the domain")
+    return None
+
+
+def reach_notes(stk: stacklib.Stack, root: dict[str, str], apps: list[str]) -> list[str]:
+    """What the user still has to do, or should know, for devices to reach the server. `root`: the .env being written."""
+    import ipaddress
+    reach, domain, rootless = set(stk.reach), root.get("DOMAIN", ""), root.get("RUNTIME") == "podman" and os.getuid() != 0
+    addr = home_address() or "<this machine's address>"
+    plain = plain_http(access_level(reach_env(stk)), domain)
+    notes: list[str] = []
+    if plain and (broken := [a for a in apps if _entry(a).get("needs_https")]) and stacklib.Reach.LAN in reach:
+        notes.append(f"Without a domain there is no https, and {', '.join(_entry(a).get('name') or a for a in broken)} "
+                     "won't work in the browser of another device.")
+    if stacklib.Reach.LAN in reach:
+        port = (root.get("PROXY_PORT") or "80") if plain else (root.get("HTTPS_PORT") or "443")
+        try:
+            net = str(ipaddress.ip_network(f"{addr}/24", strict=False))
+        except ValueError:
+            net = "<your network>/24"
+        if plain:
+            notes.append(f"On other devices, open http://homeserver.local{'' if port == '80' else ':' + port}")
+        else:
+            notes.append(f"Give this computer a fixed address in your router, then add a DNS record for your domain: "
+                         f"*.{domain} → {addr} (at Cloudflare: type A, \"DNS only\").")
+        if plain and own_names_need_hosts():
+            notes.append("This computer can't look up its own .local names. To open the apps here too, run once: "
+                         "uv run homeserver.py local-hosts | sudo tee -a /etc/hosts")
+        if shutil.which("ufw"):
+            notes.append(f"If its firewall is on, allow your home network: sudo ufw allow from {net} to any port {port} proto tcp")
+    if stacklib.Reach.VPN in reach:
+        if stacklib.Reach.LAN not in reach:
+            notes.append(f"Add a DNS record for your domain: *.{domain} → 10.8.0.1 (at Cloudflare: type A, \"DNS only\").")
+        else:
+            notes.append(f"In each VPN device's allowed addresses, include {addr}/32: your domain points there.")
+        if rootless:
+            notes.append("WireGuard here needs root on this machine, which Podman under your own user doesn't have: "
+                         "it probably won't start. Tailscale is the better choice with Podman.")
+    if stacklib.Reach.TAILSCALE in reach:
+        notes.append("Install Tailscale on this computer and your devices (docs/03b-tailscale.md), then run here once: "
+                     "sudo tailscale serve --bg --tcp 443 tcp://127.0.0.1:8443")
+        if stacklib.Reach.LAN not in reach:
+            notes.append(f"Add a DNS record for your domain: *.{domain} → what 'tailscale ip -4' shows "
+                         "(at Cloudflare: type A, \"DNS only\").")
+        else:
+            notes.append(f"Your domain points to {addr}, so devices away from home also need this, approved in Tailscale's "
+                         f"admin page: sudo tailscale set --advertise-routes={addr}/32")
+    return notes
+
+
+def reach_overrides(stk: stacklib.Stack, catalog: stacklib.Catalog) -> dict[str, dict[str, str]]:
+    """Settings a new app .env gets from the answers. Certificates come from the real issuer where nothing else gives
+    https: acme's own default is the test issuer, which browsers don't trust."""
+    env = stacklib.stack_env(stk, catalog)
+    if reach_env(stk)["ACCESS"] in (Access.HOME, Access.PRIVATE):
+        env.setdefault("acme", {})["ACME_SERVER"] = "letsencrypt"
+    return env
 
 
 def ask_runtime(root: dict[str, str], moving: bool) -> str:
@@ -5602,15 +5780,19 @@ RUNTIME_MOVE = ("Apps you have now, and their data, don't move along. Back them 
                 "then restore them after the switch")
 
 
-def setup_services(stk: stacklib.Stack, plan: stacklib.Plan) -> list[str]:
-    """Everything these answers run: the base, the apps, and the shared servers they use."""
-    # From the answers, not SERVICES_MIN: the ACCESS being written may differ from the one this process loaded.
-    tiers = {"min"} if reach_env(stk)["ACCESS"] == Access.LOCAL else {"min", "expose"}
-    base = [s["slug"] for s in _SERVICES_DATA["services"] if s.get("tier") in tiers and is_managed_service(s)
-            and (s["slug"] != "cloudflared" or stacklib.Reach.DOMAIN in stk.reach)]
+def setup_base(stk: stacklib.Stack, domain: str) -> list[str]:
+    """The base these answers need. Not SERVICES_MIN: the ACCESS being written may differ from the one loaded here."""
+    access = access_level(reach_env(stk))
+    base = [s["slug"] for s in _SERVICES_DATA["services"] if is_managed_service(s)
+            and (s.get("tier") == "min" or (s.get("tier") == "expose" and expose_needed(s["slug"], access, domain)))]
     if stacklib.Reach.VPN in stk.reach and (SERVICES_DIR / "wg-easy").is_dir():
         base.append("wg-easy")
-    services = [*base, *plan.order]
+    return base
+
+
+def setup_services(stk: stacklib.Stack, plan: stacklib.Plan, domain: str) -> list[str]:
+    """Everything these answers run: the base, the apps, and the shared servers they use."""
+    services = [*setup_base(stk, domain), *plan.order]
     for s in plan.order:
         services += [d for d in shared_dependencies(s)[0] if d not in services]
     return services
@@ -5647,30 +5829,41 @@ def ask_setup(stk: stacklib.Stack | None, catalog: stacklib.Catalog) -> tuple[st
             break
         warn("a whole number, 1 or more")
     # 2. Reach
-    print(f"\n{BOLD}2 of 5  How will you reach it?{RESET} Pick one or more, e.g. 2,3")
+    print(f"\n{BOLD}2 of 5  Who can open your apps?{RESET} This computer always can. Pick one or more, e.g. 2,3")
     reaches = list(stacklib.Reach)
-    labels = {stacklib.Reach.HOME: "On this computer only (no domain or internet needed)", stacklib.Reach.DOMAIN: "From anywhere, through your domain (Cloudflare Tunnel)",
-              stacklib.Reach.VPN: "Privately from anywhere (WireGuard VPN)"}
+    labels = {stacklib.Reach.HOME: "Only this computer (no domain or internet needed)",
+              stacklib.Reach.LAN: "Home network: phones and laptops on your Wi-Fi",
+              stacklib.Reach.VPN: "Private network: your own devices from anywhere (WireGuard; needs a domain)",
+              stacklib.Reach.TAILSCALE: "Private network with Tailscale (you install it; needs a domain)",
+              stacklib.Reach.DOMAIN: "Internet: anyone with the address (Cloudflare Tunnel; needs a domain)"}
     for i, r in enumerate(reaches, 1):
         print(f"  ({i}) {labels[r]}")
     default = ",".join(str(reaches.index(r) + 1) for r in new.reach)
-    picked = _pick_numbers(_ask("Pick", default), len(reaches)) or _pick_numbers(default, len(reaches))
-    new.reach = [reaches[i - 1] for i in dict.fromkeys(picked)]
+    while True:
+        picked = _pick_numbers(_ask("Pick", default), len(reaches)) or _pick_numbers(default, len(reaches))
+        new.reach = [reaches[i - 1] for i in dict.fromkeys(picked)]
+        if stacklib.Reach.LAN not in new.reach or not (problem := home_network_problem()):
+            break
+        warn(problem)
     root_set = reach_env(new)
-    root_set |= machine_env(runtime, root, root_set["ACCESS"])
-    if root_set.get("HOMESERVER_SUBNET", HOMESERVER_SUBNET) != (root.get("HOMESERVER_SUBNET") or HOMESERVER_SUBNET):
-        info(f"The apps' own network will use {root_set['HOMESERVER_SUBNET']}: the usual one is taken here")
     current_domain = root.get("DOMAIN", "")
     if EXAMPLE_TEXT.search(current_domain):
         current_domain = ""
-    needs_domain = stacklib.Reach.DOMAIN in new.reach
+    if current_domain and domain_problem(current_domain, new):
+        current_domain = ""
+    if root_set["ACCESS"] == Access.HOME:
+        print("  With a domain at Cloudflare your apps get https. Without one they are at http://<app>.local.")
     while root_set["ACCESS"] != Access.LOCAL:
-        domain = _ask("Your domain, e.g. home.example.org" + ("" if needs_domain else " (or localhost)"),
-                      current_domain or ("" if needs_domain else "localhost"))
-        if domain and not EXAMPLE_TEXT.search(domain) and re.fullmatch(r"[A-Za-z0-9.-]+", domain):
-            root_set["DOMAIN"] = domain
-            break
-        warn("a domain name like home.example.org")
+        domain = _ask("Your domain, e.g. home.example.org" + ("" if needs_domain(new) else " (or local: no domain)"),
+                      current_domain or ("" if needs_domain(new) else LOCAL_NAMES)).lower()
+        if problem := domain_problem(domain, new):
+            warn(problem)
+            continue
+        root_set["DOMAIN"] = domain
+        break
+    root_set |= machine_env(runtime, root, root_set)
+    if root_set.get("HOMESERVER_SUBNET", HOMESERVER_SUBNET) != (root.get("HOMESERVER_SUBNET") or HOMESERVER_SUBNET):
+        info(f"The apps' own network will use {root_set['HOMESERVER_SUBNET']}: the usual one is taken here")
     # 3. Folders
     print(f"\n{BOLD}3 of 5  Where should your data live?{RESET} One folder is enough; everything goes into it.")
     hints = {"DATA_DIR": "App data (databases, settings), best on an SSD", "MEDIA_DIR": "Photos, films and other big files",
@@ -5759,7 +5952,7 @@ def setup_from_backup() -> int:
     if not all(have.get(k) for k in PATH_KEYS):
         folders = _ask_one_folder("Folder for your data on this computer")
         runtime = ask_runtime(have, moving=False)
-        set_root_env({**{k: v for k, v in folders.items() if not have.get(k)}, **machine_env(runtime, have, have.get("ACCESS", ""))})
+        set_root_env({**{k: v for k, v in folders.items() if not have.get(k)}, **machine_env(runtime, have, have)})
     # Fresh processes: this one read the root .env before the folders, the drive and the old settings were in it.
     me = [sys.executable, str(Path(__file__).resolve()), "backups"]
     for step in (["setup"], ["restore-server"], ["restore", "all"]):
@@ -5779,6 +5972,9 @@ def do_setup(argv: list[str]) -> int:
     if answers_file:
         stk = stacklib.load_stack(Path(answers_file))
         root = load_env_file(BASE_DIR / ".env")
+        if stacklib.Reach.LAN in stk.reach and (problem := home_network_problem()):
+            error(problem)
+            return 1
         needed = PATH_KEYS if reach_env(stk)["ACCESS"] == Access.LOCAL else ("DOMAIN", *PATH_KEYS)
         missing = [k for k in needed if not root.get(k) or EXAMPLE_TEXT.search(root.get(k, ""))]
         if missing:
@@ -5795,7 +5991,11 @@ def do_setup(argv: list[str]) -> int:
     apps = stacklib.stack_apps(stk, catalog)
     print()
     plan = show_plan(apps, stk, "prod", f"Your server · {stk.users} user(s) · {', '.join(stk.reach)} · email: {stk.email}")
-    services = setup_services(stk, plan)
+    after = {**load_env_file(BASE_DIR / ".env"), **root_set}
+    services = setup_services(stk, plan, after.get("DOMAIN", ""))
+    notes = reach_notes(stk, after, list(plan.order))
+    for n in notes:
+        info(n)
     if not _yes("\nWrite the settings?", default=True, assume_yes=assume_yes):
         info("Cancelled: nothing written")
         return 0
@@ -5806,7 +6006,7 @@ def do_setup(argv: list[str]) -> int:
     success(f"{STACK_FILE.name}: your answers, saved (in every backup with the root .env)")
     # write_service_env reads the root .env afresh, so the new DOMAIN is used; start runs in a fresh process for
     # the same reason (this one loaded the old folders and domain at import).
-    write_stack_envs(services, given, stacklib.stack_env(stk, catalog))
+    write_stack_envs(services, given, reach_overrides(stk, catalog))
     now = load_env_file(BASE_DIR / ".env")
     if now.get("RUNTIME") == "podman" and not prepare_podman(now.get("DOCKER_SOCKET") or podman_socket()):
         return 1
@@ -6320,7 +6520,7 @@ def backups_restore_server(argv: list[str]) -> int:
                 return 1
             set_root_env({k: here[k] for k in MACHINE_KEYS if here.get(k)})  # a key the old file didn't have yet
             merged_env = load_env_file(BASE_DIR / ".env")  # the old server's ACCESS with this machine's runtime
-            set_root_env(runtime_env(merged_env.get("RUNTIME") or "docker", merged_env, merged_env.get("ACCESS", "")))
+            set_root_env(runtime_env(merged_env.get("RUNTIME") or "docker", merged_env, merged_env))
     success("server settings restored")
     return 0
 
@@ -6564,6 +6764,9 @@ def main() -> int:
     if argv and argv[0] == "backups":
         return do_backups(argv[1:]) if paths_ready() else 1
 
+    if argv == ["local-hosts"]:
+        print(local_hosts_line())
+        return 0
     if argv and argv[0] == "paths":
         return do_paths(argv[1:])
 

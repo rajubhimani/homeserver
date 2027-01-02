@@ -14,7 +14,7 @@ Services are grouped into additive tiers, plus a manual-only group. Each tier bu
 
 | Tier | Command | Services |
 | --- | --- | --- |
-| `min` | `uv run homeserver.py dev up min` | nginx-plain, landing; plus cloudflared and acme with `ACCESS=internet` ([03](03-access.md)) |
+| `min` | `uv run homeserver.py dev up min` | nginx-plain, landing; plus what `ACCESS` needs: cloudflared, acme or local-names ([03](03-access.md)) |
 | `core` | `uv run homeserver.py dev up core` | min + adguard-home, authentik, vaultwarden, firefly, immich, clamav, nextcloud, onlyoffice, whiteboard, jellyfin, forgejo, wg-easy, guacamole, it-tools, mailpit |
 | `monitoring` | `uv run homeserver.py dev up monitoring` | min + core + beszel, portainer, docs, ntfy, uptime-kuma, observability, dozzle — **opt-in, never implied by `up core`** |
 | `daily` | `uv run homeserver.py dev up daily` | min + core + monitoring + every daily service below — **opt-in, never implied by `up core`**; turned on/off explicitly |

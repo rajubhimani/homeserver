@@ -1,4 +1,4 @@
-"""ACCESS (root .env): who can reach the server. local = this machine only, internet = through the domain."""
+"""ACCESS (root .env): who can reach the server: this machine, the home network, a VPN, or the internet."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import json, homeserver as h
 print(json.dumps({
     "domain": h.DOMAIN, "scheme": h.URL_SCHEME, "port": h.PROXY_PORT, "url_port": h.URL_PORT, "wg": h.WG_TUNNEL,
     "env": h.HOMESERVER_ENV_DEFAULT, "min": h.SERVICES_MIN, "manual": h.SERVICES_MANUAL,
-    "urls": h.shortcut_urls(), "dev_files": [f.name for f in h.compose_files("nginx-plain", "dev")],
+    "ports": h.proxy_ports(), "urls": h.shortcut_urls(), "dev_files": [f.name for f in h.compose_files("nginx-plain", "dev")],
 }))
 """
 
@@ -66,6 +66,56 @@ def test_internet_is_what_installs_without_the_setting_keep(settings, extra):
     assert s["urls"]["immich"] == "https://immich.home.test/"
 
 
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+def test_home_network_without_a_domain(settings, runtime):
+    s = settings(ACCESS="home", DOMAIN="local", HOMESERVER_ENV="dev", WG_TUNNEL="off", RUNTIME=runtime)
+    assert set(s["min"]) == {"nginx-plain", "landing", "local-names"}
+    assert s["urls"]["immich"] == "http://immich.local/" and s["env"] == "prod"
+    assert s["ports"] == ["0.0.0.0:80:80"] and "compose.dev.yml" not in s["dev_files"]  # only the proxy is opened
+    assert settings(ACCESS="home", DOMAIN="local", PROXY_PORT="8180")["urls"]["immich"] == "http://immich.local:8180/"
+
+
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+def test_home_network_with_a_domain_has_https(settings, runtime):
+    s = settings(ACCESS="home", DOMAIN="home.test", RUNTIME=runtime, HTTPS_PORT="8444")
+    assert set(s["min"]) == {"nginx-plain", "landing", "acme"}
+    assert s["urls"]["immich"] == "https://immich.home.test:8444/"
+    assert [p for p in s["ports"] if p.startswith("0.0.0.0")] == ["0.0.0.0:8444:443"]
+
+
+def test_private_opens_nothing_on_the_home_network_unless_asked(settings):
+    s = settings(ACCESS="private", DOMAIN="home.test")
+    assert set(s["min"]) == {"nginx-plain", "landing", "acme"} and s["env"] == "prod"
+    assert all(p.startswith(("127.0.0.1:", "10.8.0.1:")) for p in s["ports"]) and "10.8.0.1:443:443" in s["ports"]
+    assert "0.0.0.0:443:443" in settings(ACCESS="private", DOMAIN="home.test", HOME_NETWORK="on")["ports"]
+
+
+def test_home_network_is_refused_on_a_public_address(monkeypatch):
+    monkeypatch.setattr(hs, "home_address", lambda: "8.8.8.8")
+    assert "8.8.8.8" in hs.home_network_problem()
+    for addr in ("192.168.1.9", None):
+        monkeypatch.setattr(hs, "home_address", lambda a=addr: a)
+        assert hs.home_network_problem() is None
+
+
+def test_which_domains_are_accepted():
+    reach = hs.stacklib.Reach
+    lan, vpn = hs.stacklib.Stack(reach=[reach.LAN]), hs.stacklib.Stack(reach=[reach.LAN, reach.VPN])
+    assert hs.domain_problem("local", lan) is None and hs.domain_problem("local", vpn)
+    assert hs.domain_problem("home.mydomain.net", vpn) is None
+    for bad in ("yourdomain.com", "nas.local", "x y", "", "localhost"):
+        assert hs.domain_problem(bad, lan), bad
+
+
+def test_notes_say_what_is_left_to_do(monkeypatch):
+    reach = hs.stacklib.Reach
+    monkeypatch.setattr(hs, "home_address", lambda: "192.168.1.9")
+    monkeypatch.setattr(hs.shutil, "which", lambda name: name)
+    text = "\n".join(hs.reach_notes(hs.stacklib.Stack(reach=[reach.LAN]), {"DOMAIN": "local", "PROXY_PORT": "8180"}, ["vaultwarden"]))
+    assert "http://homeserver.local:8180" in text and "Vaultwarden" in text and "192.168.1.0/24 to any port 8180" in text
+    assert hs.reach_notes(hs.stacklib.Stack(reach=[reach.HOME]), {}, ["vaultwarden"]) == []
+
+
 def test_another_local_port_is_in_every_address(settings):
     s = settings(ACCESS="local", PROXY_PORT="8180")
     assert s["urls"]["photos"] == s["urls"]["immich"] == "http://immich.localhost:8180/"
@@ -87,10 +137,10 @@ def test_shortcut_names_are_unique_and_safe():
 
 def test_shortcuts_file(fake, monkeypatch):
     path = hs.data_root_for("nginx-plain") / "shortcuts" / "shortcuts.map"
-    monkeypatch.setattr(hs, "LOCAL_ACCESS", False)
+    monkeypatch.setattr(hs, "ACCESS", hs.Access.INTERNET)
     hs.write_shortcuts()
     assert "default " not in path.read_text()  # the bare domain keeps its own redirect
-    monkeypatch.setattr(hs, "LOCAL_ACCESS", True)
+    monkeypatch.setattr(hs, "ACCESS", hs.Access.LOCAL)
     hs.write_shortcuts()
     text = path.read_text()
     assert text.count("default ") == 1 and "//status." in text and '"~*^/immich/?$"' in text
@@ -99,6 +149,7 @@ def test_shortcuts_file(fake, monkeypatch):
 def test_a_busy_local_port_stops_the_proxy_and_kills_nothing(fake, monkeypatch):
     monkeypatch.setattr(hs, "config_ready", lambda service, env: True)
     monkeypatch.setattr(hs, "LOCAL_ACCESS", True)
+    monkeypatch.setattr(hs, "PLAIN_HTTP", True)
     with socket.create_server(("127.0.0.1", 0)) as server:
         monkeypatch.setattr(hs, "PROXY_PORT", str(server.getsockname()[1]))
         assert hs.do_up("nginx-plain", "prod", None) is False
@@ -107,8 +158,12 @@ def test_a_busy_local_port_stops_the_proxy_and_kills_nothing(fake, monkeypatch):
 
 def test_setup_answers_set_access():
     reach = hs.stacklib.Reach
-    for reaches, access in (([reach.HOME], "local"), ([reach.DOMAIN], "internet"), ([reach.HOME, reach.VPN], "internet")):
-        assert hs.reach_env(hs.stacklib.Stack(reach=reaches))["ACCESS"] == access
+    for reaches, access, home, wg in (
+            ([reach.HOME], "local", "off", "off"), ([reach.LAN], "home", "on", "off"), ([reach.VPN], "private", "off", "on"),
+            ([reach.HOME, reach.LAN, reach.TAILSCALE], "private", "on", "off"), ([reach.DOMAIN], "internet", "off", "off"),
+            ([reach.LAN, reach.VPN, reach.DOMAIN], "internet", "on", "on")):
+        env = hs.reach_env(hs.stacklib.Stack(reach=reaches))
+        assert (env["ACCESS"], env["HOME_NETWORK"], env["WG_TUNNEL"]) == (access, home, wg)
 
 
 def test_local_ignores_the_example_domain(tmp_path, monkeypatch):

@@ -29,9 +29,11 @@ class StackError(ValueError):
 class Reach(StrEnum):
     """How the server is reached (setup question 2). Several can be picked."""
 
-    HOME = "home"  # only from this network
-    DOMAIN = "domain"  # from anywhere through the domain (Cloudflare Tunnel)
-    VPN = "vpn"  # privately from anywhere (WireGuard)
+    HOME = "home"  # only on this computer (always possible; alone it means nothing else can)
+    LAN = "lan"  # every device on the home network (intranet)
+    VPN = "vpn"  # the user's own devices from anywhere (WireGuard, run here as wg-easy)
+    TAILSCALE = "tailscale"  # the same through Tailscale, which the user installs
+    DOMAIN = "domain"  # anyone, from anywhere, through the domain (Cloudflare Tunnel)
 
     __repr__ = str.__repr__
 

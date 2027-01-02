@@ -159,7 +159,7 @@ services:
     restart: unless-stopped
     environment:
       TEMPORAL_ADDRESS: temporal:7233
-      TEMPORAL_CORS_ORIGINS: https://temporal.${DOMAIN}
+      TEMPORAL_CORS_ORIGINS: ${URL_SCHEME:-https}://temporal.${DOMAIN}${URL_PORT:-}
     deploy:
       resources:
         limits:

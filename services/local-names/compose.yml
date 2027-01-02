@@ -1,0 +1,29 @@
+services:
+  # Answers "who is immich.local?" for devices on the home network (multicast DNS, RFC 6762), so a server without a
+  # domain needs no DNS setup on any device. Runs with ACCESS=home and DOMAIN=local. See docs/services/local-names.md.
+  local-names:
+    image: python:3.15.3-alpine
+    container_name: local-names
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    # The questions are multicast on the home network, which a container's own network never sees.
+    network_mode: host
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-u", "/respond.py"]
+    volumes:
+      - ./respond.py:/respond.py:ro
+      - ../../services.json:/services.json:ro
+    healthcheck:
+      # Asks the network for homeserver.local, the way a phone does
+      test: ["CMD", "python", "/respond.py", "--check"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

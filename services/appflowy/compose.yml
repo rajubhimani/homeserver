@@ -110,8 +110,8 @@ services:
       # "?options=-c search_path=..." used before is refused by this image's pgx v5 driver: gotrue exited before
       # creating the auth schema, and appflowy-cloud's migrations then failed on 'schema "auth" does not exist'.
       GOTRUE_DB_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?search_path=auth
-      GOTRUE_SITE_URL: https://appflowy.${DOMAIN}
-      GOTRUE_URI_ALLOW_LIST: "https://appflowy.${DOMAIN}/**,appflowy-flutter://**"
+      GOTRUE_SITE_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}
+      GOTRUE_URI_ALLOW_LIST: "${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}/**,appflowy-flutter://**"
       GOTRUE_DISABLE_SIGNUP: "false"
       GOTRUE_MAILER_AUTOCONFIRM: ${GOTRUE_MAILER_AUTOCONFIRM:-true}
       GOTRUE_SMTP_HOST: ${GOTRUE_SMTP_HOST:-}
@@ -119,7 +119,7 @@ services:
       GOTRUE_SMTP_USER: ${GOTRUE_SMTP_USER:-}
       GOTRUE_SMTP_PASS: ${GOTRUE_SMTP_PASS:-}
       GOTRUE_SMTP_SENDER_NAME: ${GOTRUE_SMTP_SENDER_NAME:-AppFlowy}
-      API_EXTERNAL_URL: https://appflowy.${DOMAIN}/gotrue
+      API_EXTERNAL_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}/gotrue
       PORT: "9999"
     depends_on:
       appflowy-db:
@@ -157,9 +157,9 @@ services:
       # Required since appflowy_cloud 0.18 ("Public Form uploads with MinIO
       # require APPFLOWY_S3_PRESIGNED_URL_ENDPOINT"); served by the
       # /minio-api/ block in nginx.conf. Value per AppFlowy-Cloud's deploy.env.
-      APPFLOWY_S3_PRESIGNED_URL_ENDPOINT: https://appflowy.${DOMAIN}/minio-api
+      APPFLOWY_S3_PRESIGNED_URL_ENDPOINT: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}/minio-api
       APPFLOWY_ENVIRONMENT: production
-      APPFLOWY_WEB_URL: https://appflowy.${DOMAIN}
+      APPFLOWY_WEB_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/api/health || exit 1"]
       interval: 30s
@@ -187,8 +187,8 @@ services:
           memory: 256M
     restart: unless-stopped
     environment:
-      APPFLOWY_BASE_URL: https://appflowy.${DOMAIN}
-      APPFLOWY_GOTRUE_BASE_URL: https://appflowy.${DOMAIN}/gotrue
+      APPFLOWY_BASE_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}
+      APPFLOWY_GOTRUE_BASE_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}/gotrue
       APPFLOWY_WS_BASE_URL: wss://appflowy.${DOMAIN}/ws
     depends_on:
       appflowy-cloud:
@@ -208,8 +208,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      GOTRUE_URL: https://appflowy.${DOMAIN}/gotrue
-      APPFLOWY_CLOUD_URL: https://appflowy.${DOMAIN}
+      GOTRUE_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}/gotrue
+      APPFLOWY_CLOUD_URL: ${URL_SCHEME:-https}://appflowy.${DOMAIN}${URL_PORT:-}
     depends_on:
       appflowy-cloud:
         condition: service_healthy

@@ -1,4 +1,0 @@
-services:
-  portainer:
-    security_opt:
-      - label=disable

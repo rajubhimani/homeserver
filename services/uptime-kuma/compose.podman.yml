@@ -1,4 +1,0 @@
-services:
-  uptime-kuma:
-    security_opt:
-      - label=disable

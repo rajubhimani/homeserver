@@ -41,7 +41,7 @@ services:
       MM_SQLSETTINGS_DRIVERNAME: postgres
       MM_SQLSETTINGS_DATASOURCE: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DB_HOST}:${DB_PORT}/${POSTGRES_DB}?sslmode=disable&connect_timeout=10
       MM_BLEVESETTINGS_INDEXDIR: /mattermost/bleve-indexes
-      MM_SERVICESETTINGS_SITEURL: https://mattermost.${DOMAIN}
+      MM_SERVICESETTINGS_SITEURL: ${URL_SCHEME:-https}://mattermost.${DOMAIN}${URL_PORT:-}
       MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
       # Routed through the shared Mailpit catcher — see docs/services/mailpit.md.
       # No auth needed (Mailpit accepts any/none).

@@ -39,7 +39,7 @@ def test_set_root_env_replaces_in_place_and_appends(home):
     hs.set_root_env({"DOMAIN": "home.test", "NEW_KEY": "1"})
     text = (home / ".env").read_text(encoding="utf-8")
     assert "\nDOMAIN=home.test\n" in "\n" + text
-    assert text.count("DOMAIN=") == 1 and text.rstrip().endswith("NEW_KEY=1")
+    assert text.count("\nDOMAIN=") == 1 and text.rstrip().endswith("NEW_KEY=1")
     assert "HOMESERVER_SUBNET=" in text  # other lines kept
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
 
@@ -48,7 +48,7 @@ def test_setup_questions(home, tmp_path, monkeypatch, capsys):
     answers = {
         "Pick one": "2",  # family
         "How many people": "",
-        "Pick": "2",  # through the domain
+        "Pick": "5",  # through the domain
         "Your domain": "home.test",
         "DATA_DIR": str(tmp_path / "d"),
         "MEDIA_DIR": str(tmp_path / "m"),

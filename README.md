@@ -37,7 +37,7 @@ Open `http://localhost`. No domain, account or internet connection is needed to 
 
 Tiers add up: `up core` also starts `min`. `up all` starts everything, and `down` snapshots running services before stopping them. [`services.json`](services.json) is the source of truth for tiers, categories and the landing page.
 
-- **Access:** `ACCESS=local` (the example's value) keeps everything on this machine. `ACCESS=internet` uses your domain.
+- **Access:** setup asks who can open your apps: only this machine (the default), your home network, your own devices through a VPN, or the internet ([03](docs/03-access.md)).
 - **Traffic (internet):** Cloudflare terminates TLS and reaches the server through an outbound tunnel, so no inbound port is opened. nginx routes by hostname to containers on the `homeserver` Docker network.
 - **Data:** everything persistent lives where the root `.env` says, each set by you (nothing is guessed): `DATA_DIR` holds `data/` for config and state and `cache/` for re-creatable files, `MEDIA_DIR` the irreplaceable media, `BACKUP_ROOT` the snapshots. Databases use named Docker volumes.
 - **Config:** all per-deployment settings live in each service's `.env`, with `.env.example` as the template. Nothing is hardcoded in compose files.
